@@ -5,11 +5,23 @@
 import random
 
 from PySide6.QtCore import QEasingCurve, QPointF, QPropertyAnimation, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF,
+                           QRadialGradient)
 from PySide6.QtWidgets import QDialog, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from smena.settings import ROOT
 from smena.ui.theme import THEME
+
+# 0.2.1: оформление текста правил — выбирает автор (настройка shutter_style): цвет краски и шрифт трафарета
+TEXT_STYLES = {
+    "salad": ("салатовая краска, рубленый шрифт (как сейчас)", "#c6ef8c", "engrave"),
+    "hazard": ("жёлтая сигнальная краска, Impact", "#e8c81e", "Impact"),
+    "white": ("белая краска, рубленый шрифт", "#ecebe2", "engrave"),
+    "orange": ("оранжевая краска, Impact", "#ff8a2a", "Impact"),
+    "mono": ("кремовая машинопись, моноширинный", "#e6e1cf", "screen"),
+    "rust": ("ржавая машинопись, моноширинный (выбор автора, 0.2.1)", "#c8692c", "screen"),
+}
+TEXT_STYLE = "rust"
 
 RULES = ["1. Перед подключением аудио убавить громкость до нуля на источнике.",
          "2. HDMI подключать при выключенном проекторе.",
@@ -78,6 +90,7 @@ class Shutter(QWidget):
         self._pm = None
         self.setMouseTracking(True)
         self.btn = QPushButton("руководство смены ↗", self)
+        self.btn.setToolTip("открыть руководство SMENA в браузере")
         self.btn.setCursor(Qt.PointingHandCursor)
         self.btn.setStyleSheet("QPushButton { color: #cfc9b0; background: rgba(0,0,0,90); border: 1px solid #6b6656;"
                                " border-radius: 2px; padding: 1px 6px; font-size: 10px; }"
@@ -184,20 +197,35 @@ class Shutter(QWidget):
             g.setColorAt(0, QColor(130, 64, 24, rng.randint(60, 130)))
             g.setColorAt(1, QColor(130, 64, 24, 0))
             p.fillRect(QRectF(x, 0, rng.uniform(2, 7), L), g)
-        # знак: треугольник с «!» — жёлтая краска, заметнее
-        cx, a = W * 0.5, slat * 1.15
-        cy = slat * 1.55
+        # знак: треугольник с «!» — жёлтая краска; 0.2.1 (выбор автора) — в левом верхнем углу, с длинной падающей
+        # тенью по ламелям и мягким ореолом, чтобы смотрелся объёмной табличкой
+        a = slat * 1.15
+        cx, cy = a * 1.15 + slat * 0.9, slat * 1.55
         tri = QPolygonF([QPointF(cx, cy - a), QPointF(cx + a * 1.15, cy + a), QPointF(cx - a * 1.15, cy + a)])
-        p.setPen(QPen(QColor(0, 0, 0, 110), 7))
+        p.setPen(Qt.NoPen)
+        steps = 14                                          # длинная тень вниз-вправо: стопка затухающих копий
+        for k in range(steps, 0, -1):
+            p.setBrush(QColor(0, 0, 0, int(70 * (1 - k / (steps + 1)) ** 1.6)))
+            p.drawPolygon(tri.translated(k * 1.6, k * 2.0))
+        halo = QRadialGradient(QPointF(cx, cy + a * 0.2), a * 2.2)  # тёплый ореол краски вокруг знака
+        halo.setColorAt(0, QColor(232, 200, 30, 45))
+        halo.setColorAt(1, QColor(232, 200, 30, 0))
+        p.setBrush(halo)
+        p.drawEllipse(QPointF(cx, cy + a * 0.2), a * 2.2, a * 2.2)
+        p.setPen(QPen(QColor(0, 0, 0, 150), 8))             # контактная тень у кромки
         p.setBrush(Qt.NoBrush)
         p.drawPolygon(tri.translated(2, 3))
-        p.setPen(QPen(QColor(232, 200, 30, 150), 6))
-        p.setBrush(QColor(232, 200, 30, 22))
+        p.setPen(QPen(QColor(232, 200, 30, 210), 6))
+        p.setBrush(QColor(232, 200, 30, 40))
         p.drawPolygon(tri)
+        p.setPen(QPen(QColor(255, 245, 170, 120), 1.5))     # блик по верхним граням
+        p.drawPolyline(QPolygonF([tri[2], tri[0], tri[1]]).translated(0, -2.5))
         f = QFont("Impact")
         f.setPixelSize(int(a * 1.25))
         p.setFont(f)
-        p.setPen(QColor(232, 200, 30, 160))
+        p.setPen(QColor(0, 0, 0, 140))
+        p.drawText(QRectF(cx - a + 2, cy - a * 0.5 + 3, a * 2, a * 1.6), Qt.AlignCenter, "!")
+        p.setPen(QColor(232, 200, 30, 230))
         p.drawText(QRectF(cx - a, cy - a * 0.5, a * 2, a * 1.6), Qt.AlignCenter, "!")
         # руководство в прозрачном полиэтиленовом конверте (рваном) — между знаком и правилами, кликается
         self._sleeve = self._paint_sleeve(p, W, slat, rng)
@@ -209,7 +237,7 @@ class Shutter(QWidget):
             top = (6 + i) * slat
             y = top + slat / 2 + (fm.ascent() - fm.descent()) / 2 - slat * 0.03
             path = stencil_path(line, fnt, W * 0.07, y)
-            spray(img, p, path, QColor("#c6ef8c"), 225, 41 + i)
+            spray(img, p, path, QColor(TEXT_STYLES.get(TEXT_STYLE, TEXT_STYLES["salad"])[1]), 225, 41 + i)
         # нижняя планка с ручкой
         p.fillRect(QRectF(0, H - 8, W, 8), QColor("#1a1a16"))
         p.setPen(QPen(QColor("#000"), 1))
@@ -223,7 +251,7 @@ class Shutter(QWidget):
         Плёнка порвана — рваный край вокруг надписи, блики и складки. → прямоугольник для клика."""
         from PySide6.QtGui import QPainterPath
         sw, sh = min(W * 0.42, 460.0), slat * 1.55
-        r = QRectF((W - sw) / 2, slat * 3.25, sw, sh)
+        r = QRectF(self.axis(W) - sw / 2, slat * 3.25, sw, sh)    # 0.2.1: на оси кнопки шторки
         # карточка (бумага) под плёнкой
         card = r.adjusted(sw * 0.06, sh * 0.16, -sw * 0.06, -sh * 0.16)
         p.setPen(Qt.NoPen)
@@ -303,9 +331,10 @@ class Shutter(QWidget):
 
     @staticmethod
     def _font(px):
-        f = QFont(THEME.fonts.get("engrave", "PT Sans Narrow"))
+        fam = TEXT_STYLES.get(TEXT_STYLE, TEXT_STYLES["salad"])[2]
+        f = QFont(fam) if fam == "Impact" else QFont(THEME.fonts.get(fam, "PT Sans Narrow"))
         f.setPixelSize(px)
-        f.setBold(True)
+        f.setBold(fam != "Impact")
         f.setLetterSpacing(QFont.AbsoluteSpacing, 1)
         return f
 
@@ -317,10 +346,21 @@ class Shutter(QWidget):
             fpx -= 1
         return fpx
 
+    def axis(self, W):
+        """Ось знака и конверта: центр кнопки шторки над картинкой (а не середина всего видоискателя)."""
+        btn = getattr(self.parent(), "top_btn", None)
+        if btn is not None:
+            x = btn.geometry().center().x()
+            if 0 < x < W:
+                return float(x)
+        return W * 0.5
+
     def paintEvent(self, _):
         full = self.parent().rect()
-        if self._pm is None or self._pm.size() != full.size():
+        ax = self.axis(full.width())
+        if self._pm is None or self._pm.size() != full.size() or getattr(self, "_pm_axis", None) != ax:
             self._pm = self._render(full.width(), full.height())
+            self._pm_axis = ax
         p = QPainter(self)
         # шторка выезжает слева: видна правая часть рисунка, прижатая к правому краю шторки
         p.drawPixmap(0, 0, self._pm, full.width() - self.width(), 0, self.width(), full.height())

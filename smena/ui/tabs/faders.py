@@ -2,20 +2,47 @@
 
 Под каждым фейдером — гнездо: провод от выхода LFO к гнезду модулирует фейдер (несколько проводов складываются).
 Провод тянется мышью от выхода LFO к гнезду; правый клик по гнезду снимает его провода; провод можно взять
-с гнезда фейдера и перенести (или бросить мимо — снять).
+с гнезда фейдера и перенести (или бросить мимо — снять). 0.3.1: наведение на гнездо или провод — подсказка, куда он
+идёт и как снять; правый клик по проводу или Del над ним — снять один провод.
 """
-from PySide6.QtCore import QPointF, QRect, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPointF, QRect, Qt
+from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPainterPathStroker, QPen
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QScrollArea, QToolTip, QVBoxLayout, QWidget)
 
 from smena.scene.modulation import rate_text
 from smena.ui.instruments import EyeFill, Scope
-from smena.triggers_table import (N_LFO, ORDER_NAMES, QUANT_NAMES, SCENE_BY_KEY, TRANSITION_TIPS, TRANSITIONS,
-                                  WAVE_TIPS, WAVES)
-from smena.ui.widgets import Fader, Jack, Knob, fmt_num
+from smena.triggers_table import (EFFECT_FADERS, GLOBAL_BY_KEY, N_LFO, ORDER_NAMES, QUANT_NAMES, SCENE_BY_KEY,
+                                  TRANSITION_TIPS, TRANSITIONS, TRIGGERS, WAVE_TIPS, WAVES)
+from smena.ui.widgets import Fader, Jack, Knob, css, fmt_num
 
 WIRE_COLORS = ["#d5e22b", "#f1d81f", "#efeedd", "#3dff7a"]
+WIRE_COLOR_NAMES = ["жёлто-зелёный", "жёлтый", "белый", "зелёный"]
+_FX_BY_KEY = {g.key: g for g in EFFECT_FADERS}
+UNPLUG_HINT = "снять: правый клик по проводу или наведите на провод и нажмите Del"
+
+
+def jack_name(key):
+    """Человеческое имя гнезда и где оно (0.3.1: подсказки проводов)."""
+    if key.startswith("lfo") and "." not in key:
+        return f"LFO {key[3:]} · ВЫХ (вкладка ФЕЙДЕРЫ)"
+    if key.startswith("lfo"):
+        j, part = key[3:].split(".", 1)
+        return f"LFO {j} · " + {"rate": "СКОРОСТЬ", "depth": "ГЛУБИНА", "sync_in": "СИНК"}.get(part, part) + \
+            " (вкладка ФЕЙДЕРЫ)"
+    if key.startswith("t") and key.endswith(".gain") and key[1:-5].isdigit():
+        n = int(key[1:-5])
+        tr = next((x for x in TRIGGERS if x.n == n), None)
+        return f"№{n} {tr.short if tr else ''} · СИЛА (левый банк ТРИГГЕРЫ)".replace("  ", " ")
+    if key == "fxin":
+        return "ВХОД FX (верхняя полоса)"
+    if key in _FX_BY_KEY:
+        return f"{_FX_BY_KEY[key].label} · СИЛА (вкладка ЭФФЕКТЫ)"
+    if key in SCENE_BY_KEY:
+        return f"{SCENE_BY_KEY[key].label} (вкладка ФЕЙДЕРЫ)"
+    if key in GLOBAL_BY_KEY:
+        return f"{GLOBAL_BY_KEY[key].label} (правый банк, ОТСЕК УПРАВЛЕНИЯ)"
+    return key
 
 
 def lbl(text="", role=None):
@@ -39,7 +66,7 @@ def value_text(key, x):
 class ScreenFader(QWidget):
     """Подпись, фейдер экрана, значение и гнездо модуляции."""
 
-    def __init__(self, key, params, patch):
+    def __init__(self, key, params, patch, title=True):
         super().__init__()
         self.key, self.p = key, params
         g = SCENE_BY_KEY[key]
@@ -49,14 +76,17 @@ class ScreenFader(QWidget):
         name = lbl(g.label.replace(" ", "\n", 1) if len(g.label) > 7 else g.label, "dim")
         name.setAlignment(Qt.AlignHCenter | Qt.AlignBottom)
         name.setFixedHeight(24)
-        name.setStyleSheet("font-size: 9px;")
-        v.addWidget(name)
+        css(name, "font-size: 9px;")
+        if title:                                    # 0.3.0: на карточке эффекта название уже есть
+            v.addWidget(name)
+        else:
+            name.hide()
         self.fader = Fader(g.lo, g.hi, g.default, g.step, label=g.label, unit=g.unit, variant="screen", hint=g.hint)
         self.fader.setFixedSize(40, 96)
         v.addWidget(self.fader, 0, Qt.AlignHCenter)
         self.val = lbl("", "")
         self.val.setAlignment(Qt.AlignHCenter)
-        self.val.setStyleSheet("font-size: 11px;")
+        css(self.val, "font-size: 11px;")
         v.addWidget(self.val)
         self.jack = Jack(patch, key)
         v.addWidget(self.jack, 0, Qt.AlignHCenter)
@@ -91,8 +121,8 @@ class LfoPanel(QFrame):
         top = QHBoxLayout()
         title = lbl(f"LFO {i}", "lfo")
         self.setToolTip("LFO — тяните провод от «ВЫХ» к гнезду под любым фейдером (вкладка, оба банка); "
-                        "к одному фейдеру можно несколько; правый клик по гнезду — снять")
-        title.setStyleSheet(f"color: {WIRE_COLORS[i - 1]};")
+                        "к одному фейдеру можно несколько; снять — правый клик по гнезду или проводу (или Del, наведя курсор)")
+        css(title, f"color: {WIRE_COLORS[i - 1]};")
         top.addWidget(title)
         top.addStretch()
         top.addWidget(lbl("ВЫХ", "dim"))
@@ -107,7 +137,7 @@ class LfoPanel(QFrame):
             b = QPushButton(w)
             b.setCheckable(True)
             b.setToolTip(f"форма волны: {tip}")
-            b.setStyleSheet("padding: 1px 0px; font-size: 10px;")
+            css(b, "padding: 1px 0px; font-size: 10px;")
             self.wave_group.addButton(b, k)
             waves.addWidget(b)
         self.wave_group.idClicked.connect(lambda k: params.set(f"lfo{i}.wave", k))
@@ -121,21 +151,38 @@ class LfoPanel(QFrame):
         self.rate.valueChanged.connect(lambda x: params.set(f"lfo{i}.rate", x))
         g.addWidget(self.rate, 0, 0)
         self.rate_lbl = lbl("", "")
-        self.rate_lbl.setStyleSheet("font-size: 10px;")
+        css(self.rate_lbl, "font-size: 10px;")
         g.addWidget(self.rate_lbl, 1, 0, 1, 2)
         self.depth = Knob(0, 100, 50, 1, label=f"LFO {i} · ГЛУБИНА", unit="%", variant="screen", size=30,
                           hint="глубина: насколько LFO двигает фейдеры (100 % — на половину хода в обе стороны)")
         self.depth.valueChanged.connect(lambda x: params.set(f"lfo{i}.depth", x))
         g.addWidget(self.depth, 0, 1)
         self.depth_lbl = lbl("", "")
-        self.depth_lbl.setStyleSheet("font-size: 10px;")
+        css(self.depth_lbl, "font-size: 10px;")
         g.addWidget(self.depth_lbl, 1, 2)
         self.sync = QPushButton("BPM")
         g.addWidget(self.sync, 0, 2)
         v.addLayout(g)
+        ins = QHBoxLayout()                              # 0.2.1: входы — другой LFO качает этот
+        ins.setSpacing(2)
+        self.inputs = []
+        for key, name, tip in ((f"lfo{i}.sync_in", "СИН", "СИНК: провод от выхода другого LFO — когда тот проходит "
+                                                          "цикл, этот начинает свой с нуля"),
+                               (f"lfo{i}.rate", "СКР", "СКОРОСТЬ: другой LFO качает скорость этого"),
+                               (f"lfo{i}.depth", "ГЛБ", "ГЛУБИНА: другой LFO качает глубину этого")):
+            n = lbl(name, "dim")
+            css(n, "font-size: 9px;")
+            n.setToolTip(tip)
+            ins.addWidget(n)
+            j = Jack(patch, key)
+            j.setToolTip(tip + " (правый клик — снять)")
+            self.inputs.append(j)
+            ins.addWidget(j)
+        ins.addStretch()
+        v.addLayout(ins)
         self.sync.setCheckable(True)
         self.sync.setToolTip("BPM — скорость в тактах, цикл стоит на сетке трека; выключено — свободно, в Гц")
-        self.sync.setStyleSheet("padding: 1px 4px; font-size: 11px;")
+        css(self.sync, "padding: 1px 4px; font-size: 11px;")
         self.sync.toggled.connect(lambda x: params.set(f"lfo{i}.sync", x))
         params.changed.connect(lambda k: k.startswith(f"lfo{i}.") and self.refresh())
         self.refresh()
@@ -163,20 +210,107 @@ class PatchLayer(QWidget):
         self.p = params
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_NoSystemBackground)
-        self.jacks = {}               # ключ → Jack ("lfo1"… — выходы)
+        self.jacks = {}               # ключ → [Jack, …] ("lfo1"… — выходы); блок LFO есть на двух вкладках
         self.local = set()            # ключи гнёзд вкладки ФЕЙДЕРЫ (провода к ним — непрозрачные)
         self._drag = None             # (номер LFO, глобальная точка конца)
         self._dirty = QRect()
         parent.installEventFilter(self)
+        QApplication.instance().installEventFilter(self)   # подсказка / правый клик / Del над проводом
         params.changed.connect(lambda k: k == "lfo.wires" and self._wires_changed())
 
     def register(self, jack):
-        self.jacks[jack.key] = jack
+        self.jacks.setdefault(jack.key, []).append(jack)
+
+    def jack(self, key):
+        """Гнездо ключа, которое сейчас на экране (иначе первое)."""
+        js = self.jacks.get(key) or []
+        return next((j for j in js if self._shown(j)), js[0] if js else None)
 
     def eventFilter(self, obj, e):
-        if e.type() == e.Type.Resize:
+        t = e.type()
+        if t == QEvent.Resize and obj is self.parent():
             self.setGeometry(obj.rect())
             self.raise_()
+        elif t in (QEvent.ToolTip, QEvent.MouseButtonPress, QEvent.KeyPress) and self.p["lfo.wires"]:
+            return self._wire_event(obj, e, t)
+        return False
+
+    # --------------------------------------------------------- 0.3.1: подсказки и снятие проводов
+    def wire_at(self, gpos):
+        """Провод под точкой экрана (ближайший верхний) или None."""
+        if not self.isVisible() or self.window().isMinimized():
+            return None
+        pt = QPointF(self.mapFromGlobal(gpos))
+        if not self.rect().contains(pt.toPoint()):
+            return None
+        st = QPainterPathStroker()
+        st.setWidth(12)
+        for i, key, path in reversed(self.cable_paths()):
+            if st.createStroke(path).contains(pt):
+                return i, key
+        return None
+
+    def wire_tip(self, i, key):
+        return (f"провод: LFO {i} ({WIRE_COLOR_NAMES[(i - 1) % 4]}) → {jack_name(key)}\n"
+                f"LFO {i} качает этот фейдер вокруг его положения (ГЛУБИНА — насколько)\n{UNPLUG_HINT}")
+
+    def jack_tip(self, jack, base=""):
+        ws = self.wires()
+        if jack.out:
+            n = int(jack.key[3:])
+            to = [k for i, k in ws if i == n]
+            if not to:
+                return (f"LFO {n} · ВЫХОД — проводов нет.\nТяните мышью от гнезда к гнезду под любым фейдером "
+                        "(вкладки ФЕЙДЕРЫ и ЭФФЕКТЫ, оба банка, ВХОД FX); с одного выхода — сколько угодно проводов")
+            lines = "\n".join(f"  → {jack_name(k)}" for k in to)
+            return (f"LFO {n} · ВЫХОД — проводов: {len(to)}\n{lines}\n"
+                    f"новый провод — тяните от гнезда; правый клик по гнезду (или Del) — снять последний "
+                    f"({jack_name(to[-1]).split(' (')[0]});\n{UNPLUG_HINT}")
+        frm = [i for i, k in ws if k == jack.key]
+        head = jack_name(jack.key)
+        if not frm:
+            return f"{head} — гнездо модуляции, свободно.\n{base}".rstrip()
+        src = ", ".join(f"LFO {i}" for i in frm)
+        return (f"{head} ← {src}" + (" (провода складываются)" if len(frm) > 1 else "") + "\n"
+                "перенести — тяните провод с гнезда (бросить мимо — снять);\n"
+                "снять все провода гнезда — правый клик по гнезду или Del, наведя на него;\n"
+                "снять один — правый клик по самому проводу или Del, наведя на провод")
+
+    def remove_wire(self, i, key):
+        ws = self.wires()
+        if (i, key) in ws:
+            ws.remove((i, key))
+            self._set(ws)
+
+    def _wire_event(self, obj, e, t):
+        if not isinstance(obj, QWidget) or obj.window() is not self.window():
+            return False
+        if t == QEvent.ToolTip:
+            w = self.wire_at(e.globalPos())
+            if w:
+                QToolTip.showText(e.globalPos(), self.wire_tip(*w), self)
+                return True
+        elif t == QEvent.MouseButtonPress and e.button() == Qt.RightButton:
+            w = self.wire_at(e.globalPosition().toPoint())
+            if w and not isinstance(QApplication.widgetAt(e.globalPosition().toPoint()), Jack):
+                self.remove_wire(*w)
+                QToolTip.hideText()
+                return True
+        elif t == QEvent.KeyPress and e.key() == Qt.Key_Delete and not e.modifiers():
+            from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QPlainTextEdit, QTextEdit
+            if isinstance(QApplication.focusWidget(), (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit)):
+                return False                               # Del в поле ввода — его
+            gp = QCursor.pos()
+            under = QApplication.widgetAt(gp)
+            if isinstance(under, Jack):
+                self.unplug(under)
+                QToolTip.hideText()
+                return True
+            w = self.wire_at(gp)
+            if w:
+                self.remove_wire(*w)
+                QToolTip.hideText()
+                return True
         return False
 
     def wires(self):
@@ -186,8 +320,9 @@ class PatchLayer(QWidget):
         self.p.set("lfo.wires", [list(w) for w in wires])
 
     def _wires_changed(self):
-        for j in self.jacks.values():
-            j.update()
+        for js in self.jacks.values():
+            for j in js:
+                j.update()
         self.update()
 
     def tick(self):
@@ -197,7 +332,7 @@ class PatchLayer(QWidget):
         r = QRect()
         sig = []
         for i, key in self.wires():
-            a, b = self.jacks.get(f"lfo{i}"), self.jacks.get(key)
+            a, b = self.jack(f"lfo{i}"), self.jack(key)
             if a and b and self._shown(a) and self._shown(b):
                 pa, pb = self._center(a), self._center(b)
                 sig.append((i, key, pa.toTuple(), pb.toTuple()))
@@ -218,7 +353,7 @@ class PatchLayer(QWidget):
     # --------------------------------------------------------- перетаскивание
     def begin(self, jack, gpos):
         if jack.out:
-            self._drag = [int(jack.key[3:]), gpos]
+            self._drag = [int(jack.key[3:]), gpos, jack]
         else:                                          # взять последний провод с гнезда фейдера
             ws = self.wires()
             mine = [w for w in ws if w[1] == jack.key]
@@ -226,7 +361,7 @@ class PatchLayer(QWidget):
                 return
             ws.remove(mine[-1])
             self._set(ws)
-            self._drag = [mine[-1][0], gpos]
+            self._drag = [mine[-1][0], gpos, None]
         self.update()
 
     def drag(self, gpos):
@@ -240,16 +375,20 @@ class PatchLayer(QWidget):
         i = self._drag[0]
         self._drag = None
         w = QApplication.widgetAt(gpos.toPoint())
-        if isinstance(w, Jack) and not w.out:
+        if isinstance(w, Jack) and not w.out and w.key != f"lfo{i}.sync_in" and not w.key.startswith(f"lfo{i}."):
             ws = self.wires()
             if (i, w.key) not in ws:
                 self._set(ws + [(i, w.key)])
         self.update()
 
     def unplug(self, jack):
-        if jack.out:
-            n = int(jack.key[3:])
-            self._set([w for w in self.wires() if w[0] != n])
+        if jack.out:                                   # 0.3.0: правый клик по выходу — снять последний провод
+            n = int(jack.key[3:])                      # (один LFO может идти на много входов)
+            ws = self.wires()
+            mine = [w for w in ws if w[0] == n]
+            if mine:
+                ws.remove(mine[-1])
+                self._set(ws)
         else:
             self._set([w for w in self.wires() if w[1] != jack.key])
 
@@ -257,28 +396,43 @@ class PatchLayer(QWidget):
     def _center(self, jack):
         return QPointF(self.mapFromGlobal(jack.mapToGlobal(jack.rect().center())))
 
-    def _cable(self, p, a, b, col):
+    def cable_paths(self):
+        """0.3.1: (номер LFO, ключ, контур) проводов, что сейчас на экране — для рисования, подсказки и снятия."""
+        out = []
+        for i, key in self.wires():
+            a, b = self.jack(f"lfo{i}"), self.jack(key)
+            if a and b and self._shown(a) and self._shown(b):
+                out.append((i, key, self._path(self._center(a), self._center(b))))
+        return out
+
+    @staticmethod
+    def _path(a, b):
         path = QPainterPath(a)
         sag = max(a.y(), b.y()) + 40 + min(abs(a.x() - b.x()) * 0.08, 60)
         path.cubicTo(QPointF(a.x() + 20, sag), QPointF(b.x() - 20, sag), b)
+        return path
+
+    def _cable(self, p, a, b, col):
+        path = self._path(a, b)
         p.setPen(QPen(QColor(0, 0, 0, min(160, QColor(col).alpha())), 6, Qt.SolidLine, Qt.RoundCap))
         p.drawPath(path)
         p.setPen(QPen(QColor(col), 3, Qt.SolidLine, Qt.RoundCap))
         p.drawPath(path)
+        return path
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setBrush(Qt.NoBrush)
         for i, key in self.wires():
-            a, b = self.jacks.get(f"lfo{i}"), self.jacks.get(key)
+            a, b = self.jack(f"lfo{i}"), self.jack(key)
             if a and b and self._shown(a) and self._shown(b):
                 col = QColor(WIRE_COLORS[(i - 1) % 4])
                 if key not in self.local:                      # провод из консоли в фейдербанк
                     col.setAlpha(130)
                 self._cable(p, self._center(a), self._center(b), col)
         if self._drag:
-            a = self.jacks[f"lfo{self._drag[0]}"]
+            a = self._drag[2] or self.jack(f"lfo{self._drag[0]}")
             self._cable(p, self._center(a), QPointF(self.mapFromGlobal(self._drag[1].toPoint())),
                         WIRE_COLORS[(self._drag[0] - 1) % 4])
         p.end()
@@ -325,14 +479,14 @@ class FadersTab(QScrollArea):
         self.smooth.setCheckable(True)
         self.smooth.setToolTip("РЕЗКО — фейдеры ОБРАЗА действуют сразу; ПЛАВНО — новые положения берутся со "
                                "следующего фото и мягко перетекают")
-        self.smooth.setStyleSheet("padding: 2px 6px; font-size: 11px;")
+        css(self.smooth, "padding: 2px 6px; font-size: 11px;")
         self.smooth.toggled.connect(lambda x: self.p.set("img.smooth", x))
         img.addWidget(self.smooth)
         self.alpha = QPushButton("ПРОЗР. ВЫКЛ")
         self.alpha.setCheckable(True)
         self.alpha.setToolTip("ПРОЗРАЧНОСТЬ — ВКЛ: при СИЛЕ ЭФФ. и ОРИГИНАЛЕ элементы становятся полупрозрачными; "
                               "ВЫКЛ: элементы всегда целиком — сила уменьшает число элементов в игре и движение")
-        self.alpha.setStyleSheet("padding: 2px 6px; font-size: 11px;")
+        css(self.alpha, "padding: 2px 6px; font-size: 11px;")
         self.alpha.toggled.connect(lambda x: self.p.set("img.alpha", x))
         img.addWidget(self.alpha)
         img.addStretch()
@@ -346,7 +500,7 @@ class FadersTab(QScrollArea):
         self.morph.setProperty("role", "warn")
         self.morph.setToolTip("МОРФИНГ ON — смена кадров по этим фейдерам; OFF — как в первых версиях: элементы, "
                               "период T из фейдербанка, на такт, по папке")
-        self.morph.setStyleSheet("padding: 2px 4px; font-size: 10px;")
+        css(self.morph, "padding: 2px 4px; font-size: 10px;")
         self.morph.toggled.connect(lambda x: self.p.set("tr.on", x))
         kinds.addWidget(self.morph)
         kinds.addSpacing(6)
@@ -355,7 +509,7 @@ class FadersTab(QScrollArea):
             b = QPushButton(name)
             b.setCheckable(True)
             b.setToolTip(tip)
-            b.setStyleSheet("padding: 2px 2px; font-size: 9px;")
+            css(b, "padding: 2px 2px; font-size: 9px;")
             self.kind_group.addButton(b, k)
             kinds.addWidget(b)
         kinds.addStretch()
@@ -375,6 +529,9 @@ class FadersTab(QScrollArea):
             lp = LfoPanel(i, self.p, self.patch)
             lp.setProperty("role", "scope_lfo")
             self.patch.register(lp.out)
+            for j in lp.inputs:
+                self.patch.register(j)
+                self.patch.local.add(j.key)
             self.lfos.append(lp)
             lfos.addWidget(lp)
         v.addWidget(self.scope)

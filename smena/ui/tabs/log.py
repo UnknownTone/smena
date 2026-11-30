@@ -56,14 +56,33 @@ class LogTab(QWidget):
         self.text.setReadOnly(True)
         self.text.setMaximumBlockCount(3000)
         v.addWidget(self.text, 1)
+        bottom = QHBoxLayout()                       # 0.3.0: ↶ ↷ — отмена / повтор (то же — Ctrl+Z / Ctrl+Y)
+        self.undo_btn = QPushButton("↶")
+        self.redo_btn = QPushButton("↷")
+        for b, fn in ((self.undo_btn, win.undo), (self.redo_btn, win.redo)):
+            b.setStyleSheet("font-size: 18px; padding: 0px 10px;")
+            b.clicked.connect(fn)
+            bottom.addWidget(b)
         info = QLabel(f"файл: {LOG_DIR / 'smena.log'}")
         info.setProperty("role", "dim")
         info.setStyleSheet("font-size: 10px;")
-        v.addWidget(info)
+        bottom.addSpacing(8)
+        bottom.addWidget(info, 1)
+        v.addLayout(bottom)
+        win.params.history_changed.connect(self.update_history)
+        self.update_history()
         self._seq = 0
         self._pending = {}           # ключ → (было, время последнего изменения)
         self._last = dict(win.params.v)
         win.params.changed.connect(self._changed)
+
+    def update_history(self):
+        p = self.win.params
+        u, r = p.undo_label(), p.redo_label()
+        self.undo_btn.setEnabled(bool(u))
+        self.redo_btn.setEnabled(bool(r))
+        self.undo_btn.setToolTip(f"отменить: {u} (Ctrl+Z)" if u else "отменять нечего")
+        self.redo_btn.setToolTip(f"повторить: {r} (Ctrl+Y)" if r else "повторять нечего")
 
     def _changed(self, k):
         if k not in self._pending:

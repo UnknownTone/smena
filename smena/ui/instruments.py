@@ -1,11 +1,12 @@
 """Экраны-приборы на консоли (в духе осциллографа С1-83):
   Scope   — LFO: серая рамка, экран с сеткой, вверху живые кривые четырёх LFO (каждая над своей панелью);
-  EqScope — эквалайзер: экран со шкалой (сетка, риски на осях, дБ и Гц), кривая АЧХ, тонкая едва заметная кайма.
+  EqScope — эквалайзер: экран со шкалой (сетка, риски на осях, дБ и Гц), кривая АЧХ, тонкая едва заметная кайма;
+  StatusScope — мини-осциллограф статуса на крышке банка (0.2): волна звука и бегущая строка.
 """
 import math
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame
 
@@ -201,4 +202,107 @@ class EyeFill(QFrame):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 200))
             p.drawEllipse(QPointF(x, y), r, r * 0.7)
+        p.end()
+
+
+class StatusScope(QFrame):
+    """Мини-осциллограф на крышке банка (0.2): живая волна звука сверху и бегущая строка статуса снизу,
+    люминофор с послесвечением. События (REC, предупреждения) проходят один раз, в покое — статус по кругу.
+    Клик — открыть ЖУРНАЛ (сигнал clicked)."""
+
+    clicked = Signal()
+    SPEED = 42.0                       # px/с бегущей строки
+    N = 96                             # точек волны
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("StatusScope")
+        self.setStyleSheet("#StatusScope { background: transparent; border: none; }")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("СТАТУС — живая волна звука и бегущая строка: фото, темп, пресет, запись, сработавшие "
+                        "триггеры, предупреждения. Клик — ЖУРНАЛ")
+        self.levels = [0.0] * self.N
+        self.status = lambda: []       # → список коротких строк статуса (задаёт главное окно)
+        self.tip = None                # → строка совета (задаёт главное окно)
+        self.events = []               # [(текст, вид)] — пройдут по одному разу
+        self.text, self.kind, self.x = "", "info", None
+        self._t = None
+
+    def push(self, level):
+        self.levels = self.levels[1:] + [max(0.0, min(1.0, float(level)))]
+
+    def add_event(self, text, kind="info"):
+        """kind: info — люминофор, warn — жёлтый, alarm — красный, rec — красный с точкой."""
+        if len(self.events) < 12 and (not self.events or self.events[-1][0] != text):
+            self.events.append((text, kind))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.clicked.emit()
+
+    def _next_text(self):
+        """События — первыми; в покое через раз: статус и совет (0.3.0, `smena/tips.py`, жёлтым)."""
+        self._turn = getattr(self, "_turn", 0) + 1
+        if self.events:
+            self.text, self.kind = self.events.pop(0)
+        elif self.tip and self._turn % 2 == 0:
+            self.text, self.kind = "совет: " + self.tip(), "tip"
+        else:
+            items = [s for s in self.status() if s]
+            self.text, self.kind = ("   ·   ".join(items) if items else "SMENA"), "info"
+        self.x = None
+
+    def tick(self, now):
+        dt = 0.0 if self._t is None else min(0.1, now - self._t)
+        self._t = now
+        if self.x is None:
+            return
+        self.x -= self.SPEED * dt
+        self.update()
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QFontMetrics
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        inner = paint_bezel(p, self.rect(), t=4.0).adjusted(0, -5, 0, 0)
+        graticule(p, inner, 10, 2, 22)
+        # волна: огибающая уровня, зеркально от средней линии — как сигнал на экране
+        wave_h = inner.height() * 0.42
+        cy = inner.top() + wave_h / 2 + 2
+        path = QPainterPath()
+        n = len(self.levels)
+        for i, v in enumerate(self.levels):
+            x = inner.left() + 3 + (inner.width() - 6) * i / (n - 1)
+            y = cy - math.sin(i * 0.9) * v * wave_h * 0.48
+            path.lineTo(x, y) if i else path.moveTo(x, y)
+        p.setPen(QPen(QColor(61, 255, 122, 55), 3))
+        p.drawPath(path)
+        p.setPen(QPen(QColor("#3dff7a"), 1.1))
+        p.drawPath(path)
+        # бегущая строка
+        f = THEME.font("screen", 12)          # PT Mono: в VT323 нет кириллицы
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        if self.x is None or self.x + fm.horizontalAdvance(self.text) < inner.left():
+            self._next_text()
+            self.x = inner.right()
+        color = {"warn": "#e2c21e", "alarm": "#ff4a3a", "rec": "#ff4a3a", "tip": "#d5e22b"}.get(self.kind, "#3dff7a")
+        p.save()
+        p.setClipRect(inner.adjusted(3, 0, -3, 0))
+        base = inner.bottom() - 3
+        glow = QColor(color)
+        glow.setAlpha(70)
+        txt = ("● " if self.kind == "rec" else "") + self.text
+        p.setPen(glow)
+        p.drawText(QPointF(self.x + 0.8, base + 0.6), txt)
+        p.setPen(QColor(color))
+        p.drawText(QPointF(self.x, base), txt)
+        p.restore()
+        # блик стекла
+        sh = QLinearGradient(inner.topLeft(), inner.bottomLeft())
+        sh.setColorAt(0, QColor(255, 255, 255, 22))
+        sh.setColorAt(0.35, QColor(255, 255, 255, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(sh)
+        p.drawRoundedRect(inner, 5, 5)
         p.end()

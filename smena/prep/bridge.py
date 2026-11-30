@@ -56,7 +56,7 @@ class PrepRunner(QObject):
     def running(self):
         return self.proc is not None
 
-    def start(self, python, scripts, photos_dir, cache_dir, missing, model=None):
+    def start(self, python, scripts, photos_dir, cache_dir, missing, model=None, bias=50):
         """missing — PhotoEntry без кеша (с исходным файлом); model — модель отбора (редактор элементов) или None."""
         cache = Path(cache_dir)
         names = [e.source.name for e in missing]
@@ -66,7 +66,7 @@ class PrepRunner(QObject):
         self.python, self.scripts = str(python), Path(scripts)
         self.steps = [
             [str(photos_dir), str(cands), "--only", *names],
-            [str(photos_dir), str(cands), str(sel), "--features"] + (["--model", str(model)] if model else []),
+            [str(photos_dir), str(cands), str(sel), "--features"] + (["--model", str(model), "--bias", f"{float(bias):g}"] if model else []),
             [str(photos_dir), str(cands), str(sel), str(elements), "--only", *stems],
         ]
         self.n_photos = len(missing)

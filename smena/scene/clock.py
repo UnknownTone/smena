@@ -19,11 +19,14 @@
 import math
 import random
 
+from smena.scene import fxin
 from smena.scene.elements import PhotoInstance
+from smena.triggers_table import POST_EFFECTS
 
 SWING = 1 / 3              # чётные шаги круговой замены опаздывают (≈ 2:1)
 LFO_DEFAULT = 0.3          # пока нет признака №17 (M3)
 CUT, ELEM, DISSOLVE, WIPE, FLICKER, BLACK = range(6)    # виды смены кадра (TRANSITIONS)
+ZOOM = 6                   # ЗУМ-ПОГРУЖЕНИЕ (эффект fx.zoom): следующее фото — внутри элемента текущего
 
 
 def smooth(u, curve):
@@ -78,9 +81,18 @@ class MasterClock:
         self.engine, self.params, self.mod = engine, params, mod
         self.rng = random.Random(5)
         self.paused = False
+        self.shutter_pending = False        # ▶ нажат, смена ещё не наступила
         self._resume = False
         self.anchor = None                  # первая смена — точка отсчёта для кванта «4 такта»
         self.tr_kind = ELEM                 # вид текущей смены кадра
+        self.zoom_el = None                 # ЗУМ-ПОГРУЖЕНИЕ: элемент-окно прошлого фото
+        self._echo = {}                     # ЭХО ДВИЖЕНИЯ: id элемента → [(x, y, угол, газета, альфа, k)]
+        self._echo_n = 0
+        self.hit = 0.0                      # ЭФФЕКТЫ: огибающая ударов (№4 АКЦН, №15 ОБРЫВ, №18 2–6К), 0..1
+        self._hit_seen = -1e9
+        self.change_beat = -1e9             # доля последней смены фото (ДАТАМОШ сильнее всего на ней)
+        self.start_beat = -1e9              # доля старта показа / последнего ▶ (ВХОД FX в режиме СТАРТ)
+        self.fx_in, self.fx_in_u = 1.0, 1.0  # ВХОД FX: множитель эффектов на кадр и место на кривой (0..1)
         self.tr_dur = 4.0
         self.tr_curve = 0.5
         self._dir = 1                       # порядок «туда-обратно»
@@ -88,6 +100,7 @@ class MasterClock:
         self.dyn = 1.0                      # множитель динамики (ОРИГИНАЛ < 50)
         self.gran = 32                      # сколько элементов фото двигаются
         self.bright = 1.0                   # ЯРКОСТЬ (через ОБРАЗ: резко / плавно)
+        self.geom = 0.0                     # ГЕОМЕТРИЯ силуэтов 0..1 (0.3.0)
         self.img = None                     # ОБРАЗ плавно: текущие значения, к которым тянутся
         self.img_target = None              # … и цель, взятая на смене фото
         self._img_beat = None
@@ -216,6 +229,57 @@ class MasterClock:
             self.tr_kind = int(round(self.mod.v("tr.kind")))
         self.tr_dur = max(0.0, self.mod.v("tr.dur"))
         self.tr_curve = self.mod.v("tr.curve") / 100.0
+        D = self.diffuse_beats()
+        if D > 0:                                     # ДИФФУЗИЯ: кадры перетекают наплывом
+            self.tr_kind, self.tr_dur, self.tr_curve = DISSOLVE, max(self.tr_dur, 2 * D), max(self.tr_curve, 0.8)
+        if self.params["fx.zoom.on"]:                 # ЗУМ-ПОГРУЖЕНИЕ: важнее всех видов
+            a = max(0.0, min(1.0, self.mod.v("fx.zoom.amt") / 100.0))
+            self.tr_kind, self.tr_dur, self.tr_curve = ZOOM, 4.0 + 12.0 * a, 0.75
+
+    def _zoom_target(self, inst):
+        """Цель погружения: элемент среднего размера ближе к центру, не слишком вытянутый (окно, проём, пятно).
+        Нет подходящего — None (тогда погружение в центр кадра)."""
+        best, best_s = None, -1e9
+        A = self.W * self.H
+        for e in inst.elements:
+            frac = e.w * e.h / A
+            if not 0.015 <= frac <= 0.25:
+                continue
+            cx, cy = e.home[0] + e.w / 2, e.home[1] + e.h / 2
+            dist = ((cx - self.W / 2) / self.W) ** 2 + ((cy - self.H / 2) / self.H) ** 2
+            asp = max(e.w / max(e.h, 1), e.h / max(e.w, 1))
+            score = -dist * 4 - abs(frac - 0.06) * 6 - max(0.0, asp - 2.0) + self.rng.uniform(0, 0.3)
+            if score > best_s:
+                best, best_s = e, score
+        return best
+
+    def zoom_state(self):
+        """Во время ЗУМ-ПОГРУЖЕНИЯ: (прямоугольник цели в пикселях холста, элемент-цель или None, u 0..1)."""
+        if self.tr_kind != ZOOM or not self.past or self.tr_dur <= 0:
+            return None
+        u = (self.beat - self.c0) / self.tr_dur
+        if not 0 <= u < 1:
+            return None
+        e = self.zoom_el
+        if e is not None:
+            rect = (e.home[0], e.home[1], e.w, e.h)
+        else:
+            rect = (self.W * 0.4, self.H * 0.4, self.W * 0.2, self.H * 0.2)
+        return rect, e, smooth(u, self.tr_curve)
+
+    def diffuse_beats(self):
+        """ДИФФУЗИЯ: длительность растворения в долях (½–8) или 0 — выключена."""
+        if not self.params["fx.diff.on"]:
+            return 0.0
+        return 0.5 + 7.5 * max(0.0, min(1.0, self.mod.v("fx.diff.amt") / 100.0))
+
+    def fx_state(self):
+        """Для рендера пост-эффектов: силы 0..1 (0 — выключен), удар, смена фото, текущая доля."""
+        p = self.params
+        amt = {e: (max(0.0, min(1.0, self.mod.v(f"fx.{e}.amt") / 100.0 * self.fx_in)) if p[f"fx.{e}.on"] else 0.0)
+               for e in POST_EFFECTS}
+        change = max(0.0, 1.0 - (self.beat - self.change_beat) / 2.0)
+        return {"amt": amt, "hit": self.hit, "change": change, "beat": self.beat}
 
     def _next_index(self, i):
         """Следующее фото по фейдеру ПОРЯДОК: по папке / случайно / туда-обратно."""
@@ -235,12 +299,17 @@ class MasterClock:
     def _rotate(self):
         c0 = self.c_end
         self.past, self.master = self.master, self.future
+        self.shutter_pending = False
+        self.change_beat = c0
         self._pick_transition()
+        self.zoom_el = self._zoom_target(self.past) if self.tr_kind == ZOOM else None
         for e in self.past.elements:            # ждали возврата после №1 — уже не вернутся
             if e.t_in is not None and e.t_in > c0:
                 e.gone_from = c0
             if self.tr_kind == CUT:             # рез: элементы старого фото исчезают вместе с ним
                 e.gone_from = c0
+            if self.tr_kind == ZOOM:            # погружение: старое фото уходит целиком вместе с камерой
+                e.gone_from = c0 + self.tr_dur
         for e in self.master.elements:          # не успевшие въехать — въезжают сейчас
             if e.t_in is None:
                 e.t_in = c0
@@ -266,6 +335,7 @@ class MasterClock:
                     e.gone_from = self.beat
         self.future = self._new(self._next_index(self.master.index)) if n > 1 else None
         self.tr_kind = ELEM
+        self.change_beat = self.beat
         self._begin_cycle(math.floor(self.beat))
         self.log(f"к фото {self.master.index + 1}/{n}: {self.master.name}")
 
@@ -276,11 +346,13 @@ class MasterClock:
         self.paused = on
 
     def shutter(self):
-        """ЗАТВОР: future становится master на ближайшей сильной доле."""
+        """ЗАТВОР (▶ у счётчика): future становится master на ближайшей доле (0.3.0: не ждём сильную —
+        при медленном темпе это было до 6 с, казалось, что «не работает»)."""
         if not self.future:
             return
-        b = math.ceil(self.beat)
-        self.c_end = self.bc.next_downbeat(self.beat + 0.5)
+        b = math.ceil(self.beat + 1e-6)
+        self.c_end = b
+        self.shutter_pending = True
         for e in self.order[self.next_i:]:
             e.t_in = b
         self.next_i = len(self.order)
@@ -301,21 +373,39 @@ class MasterClock:
         if self._resume:
             self._resume = False
             self.goto(self.master.index, keep_past=False)
+            self.start_beat = beat                        # ВХОД FX «СТАРТ»: эффекты входят заново после ▶
         if self.pending and self.future is None:          # было одно фото — новый набор сразу идёт как future
             self.future = self._new(self._apply_pending())
             self.order = []
         if self.future is not None and beat >= self.c_end:
             self._rotate()
         self._effect()
+        self.fx_in, self.fx_in_u = fxin.level(self.params, self.mod.v, beat, self.change_beat, self.start_beat)
+        self.geom = max(0.0, min(1.0, self.mod.v("geom") / 100.0))      # ГЕОМЕТРИЯ (рендер × сила эффекта)
         p_flick = self.params["flicker_in"] / 100.0       # «МЕРЦ»: доля появлений мерцанием на месте
+        D = self.diffuse_beats()
         for inst in (self.past, self.master, self.future):
             if inst:
                 for e in inst.elements:
                     e.flick_in = e.appear_u < p_flick
+                    e.diffuse = D
+        self._hits(dt)
         self._past_steps(beat)
         self._future_entries(beat)
         self.entry_trigger = {"bottom": False, "top": False}
         self._strips(dt)
+
+    HIT_TRIGGERS = (4, 15, 18)
+
+    def _hits(self, dt):
+        """Огибающая ударов для эффектов: новое срабатывание №4 / №15 / №18 → 1, дальше гаснет (~0.15 с)."""
+        fl = getattr(getattr(self.engine, "triggers", None), "flash", None) or {}
+        last = max((fl.get(n, -1e9) for n in self.HIT_TRIGGERS), default=-1e9)
+        if last > self._hit_seen:
+            self._hit_seen = last
+            self.hit = 1.0
+        else:
+            self.hit *= math.exp(-dt / 0.15)
 
     IMG_KEYS = ("orig", "strength", "gran", "bright")
 
@@ -398,6 +488,9 @@ class MasterClock:
         snap = lambda x: math.ceil(x / st - 1e-6) * st
         while self.next_i < len(self.order):
             e = self.order[self.next_i]
+            if e.t_in is not None:                        # уже вызван раньше (№1 «новый раздел») — пропустить
+                self.next_i += 1
+                continue
             earliest = self.last_in + st
             due = snap(max(self.slots[self.next_i], earliest))
             trig = self.entry_trigger.get(e.half) and beat >= self.win_a and beat >= earliest
@@ -424,7 +517,7 @@ class MasterClock:
         lv = self.levels()
         f = self.engine.features.level
         lfo = lv.get("lfo", LFO_DEFAULT)
-        amp = self.params["strips"] / 100.0 * self.dyn
+        amp = self.params["strips"] / 100.0 * self.dyn * self.fx_in      # ВХОД FX: скольжение входит плавно
         spread = self.params["spread"]
         phase = self.beat % 1.0
         for inst in (self.past, self.master, self.future):
@@ -444,6 +537,35 @@ class MasterClock:
 
     # ------------------------------------------------------------------ вывод
     def draw_list(self):
+        """Список отрисовки + ЭХО ДВИЖЕНИЯ (копии прошлых положений элементов — за элементом)."""
+        out = self._draw_list()
+        if not self.params["fx.echo.on"]:
+            if self._echo:
+                self._echo = {}
+            return out
+        a = max(0.0, min(1.0, self.mod.v("fx.echo.amt") / 100.0 * self.fx_in))
+        n = 2 + int(10 * a)                           # копий
+        step = 2 + int(4 * (1 - a))                   # кадров между снимками положения
+        self._echo_n += 1
+        ghosts, alive = [], set()
+        for item in out:
+            inst, e, x, y, ang, news, alpha, k = item
+            key = id(e)
+            alive.add(key)
+            hist = self._echo.setdefault(key, [])
+            for age, (hx, hy, hang, ha) in enumerate(reversed(hist), 1):
+                if abs(hx - x) + abs(hy - y) + abs(hang - ang) * 3 < 2.0:
+                    continue                          # стоит — копия совпала бы с элементом
+                fade = (1 - age / (n + 1)) ** 1.5
+                ghosts.append((inst, e, hx, hy, hang, 0.0, ha * fade * 0.55, k))
+            if self._echo_n % step == 0:
+                hist.append((x, y, ang, alpha))
+                del hist[:-n]
+        for key in [k for k in self._echo if k not in alive]:
+            del self._echo[key]
+        return ghosts + out
+
+    def _draw_list(self):
         """[(экземпляр, элемент, x, y, угол, газета 0..1, непрозрачность, сила полос)] в порядке
         past → master → future; газетные вырезки — поверх остальных (наклеены сверху).
 
@@ -475,6 +597,7 @@ class MasterClock:
                     a = 1.0
                 else:
                     a = E
+                a *= e.fade(self.beat)                           # ДИФФУЗИЯ: проявление / угасание
                 if a <= 0.01:
                     continue
                 (news if k > 0 else out).append((inst, e, x, y, (e.ang + e.news_tilt * k) * E, k, a, E))
@@ -499,7 +622,10 @@ class MasterClock:
                 k = e.news(self.beat) * E
                 if is_master:
                     x, y = e.home[0] + (x - e.home[0]) * E, e.home[1] + (y - e.home[1]) * E
-                (news if k > 0 else out).append((inst, e, x, y, (e.ang + e.news_tilt * k) * E, k, 1.0, E))
+                a = e.fade(self.beat)                            # ДИФФУЗИЯ: проявление / угасание
+                if a <= 0.01:
+                    continue
+                (news if k > 0 else out).append((inst, e, x, y, (e.ang + e.news_tilt * k) * E, k, a, E))
         return out + news
 
     def needed(self):

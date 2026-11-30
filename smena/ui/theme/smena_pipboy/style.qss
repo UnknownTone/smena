@@ -50,6 +50,7 @@ QLabel[role="plate"] { color: @engrave; font-family: "@font_engrave"; font-size:
     color: @engrave; background: #000; border: 1px solid @metal_shadow; border-radius: 4px;
     padding: 4px 8px; min-width: 220px;
 }
+#TopBar QComboBox { min-width: 136px; }   /* 0.3.0: источник наверху уже — место для ВХОД FX */
 #Body QComboBox QAbstractItemView {
     background: #101010; color: @engrave; selection-background-color: @accent; selection-color: #111; border: 1px solid @metal_shadow;
 }

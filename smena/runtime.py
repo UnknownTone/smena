@@ -18,13 +18,32 @@ PKG_DIR = Path(__file__).resolve().parent
 ROOT = Path(getattr(sys, "_MEIPASS", PKG_DIR.parent))
 
 
-def data_dir():
-    """Настройки, пресеты, журнал, кеш корпуса."""
+def data_dir(app_id=None):
+    """Настройки, пресеты, журнал, кеш корпуса. SMENA_DATA_DIR — своя папка (тесты)."""
+    from smena import APP_ID
+    if os.environ.get("SMENA_DATA_DIR") and app_id is None:
+        return Path(os.environ["SMENA_DATA_DIR"])
+    name = app_id or APP_ID
     if IS_WIN:
-        return Path(os.environ.get("APPDATA", Path.home())) / "SMENA"
+        return Path(os.environ.get("APPDATA", Path.home())) / name
     if IS_MAC:
-        return Path.home() / "Library" / "Application Support" / "SMENA"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "SMENA"
+        return Path.home() / "Library" / "Application Support" / name
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / name
+
+
+def seed_data_dir(new, old):
+    """Первый запуск новой версии: взять настройки и пресеты прошлой (копией; прошлую не трогать)."""
+    import shutil
+    if new.exists() or not old.exists():
+        return False
+    new.mkdir(parents=True)
+    for name in ("settings.json",):
+        if (old / name).is_file():
+            shutil.copy2(old / name, new / name)
+    for name in ("presets", "mapping", "labels"):        # labels — разметка и модель отбора (сборка)
+        if (old / name).is_dir():
+            shutil.copytree(old / name, new / name)
+    return True
 
 
 def default_prep_python():

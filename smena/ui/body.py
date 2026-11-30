@@ -26,6 +26,8 @@ RUST_DARK = QColor("#3a1d0c")
 RUST = QColor("#7d4320")
 RUST_LIGHT = QColor("#b0703c")
 BLOCK_FONTS = ("Impact", "Bahnschrift", "Arial Black")
+POWERED = "powered by Unknown Tone"
+POWERED_COLOR = "#bcc544"         # жёлтый логотипа ut2 (textures/ut2.webp)
 
 
 def jagged(rect, seed, margin=5, step=7, amp=3.2):
@@ -230,6 +232,41 @@ class Lid(QWidget):
         self.font.setPixelSize(38)
         self.font.setLetterSpacing(QFont.AbsoluteSpacing, 5)
 
+        self.scope = None
+        self._free = None
+
+    @staticmethod
+    def powered_font():
+        """Рубленый «индустриальный» шрифт без курсива: Bahnschrift (Windows, DIN), иначе PT Sans Narrow темы."""
+        f = QFont("Bahnschrift")
+        if f.exactMatch():
+            f.setStyleName("SemiBold Condensed")
+            f.setPixelSize(13)
+        else:
+            f = THEME.font("engrave", 13, bold=True)
+        f.setItalic(False)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 0.8)
+        return f
+
+    def set_scope(self, w):
+        """Мини-осциллограф статуса — в свободную середину крышки."""
+        self.scope = w
+        w.setParent(self)
+        w.show()
+        self.place_scope()
+
+    def place_scope(self):
+        if not self.scope or not self._free:
+            return
+        x0, x1 = self._free
+        w = int(min(340, x1 - x0))
+        if w < 120:                                       # узко — прячем, чтобы не налезал на надписи
+            self.scope.hide()
+            return
+        self.scope.show()
+        h = self.height() - 8
+        self.scope.setGeometry(int(x0 + (x1 - x0 - w) / 2), 4, w, h)
+
     def set_open(self, on):
         self.open = on
         self.update()
@@ -296,24 +333,28 @@ class Lid(QWidget):
         p.drawPath(full)
         p.setPen(QPen(QColor(255, 255, 255, 120), 0.7))       # блик по верхней кромке
         p.drawPath(full.translated(-0.4, -0.6))
-        # мелко справа от «СМЕНА»: powered by и версия жёлтыми цифрами; справа у стрелки — ТРИГГЕРЫ 1–20
-        f = QFont("Segoe UI")
-        f.setPixelSize(11)
-        f.setItalic(True)
+        # мелко справа от «СМЕНА»: powered by Unknown Tone (0.2: рубленый шрифт, прямой, жёлтый как ut2) и версия;
+        # справа у стрелки — ТРИГГЕРЫ 1–20; между ними — мини-осциллограф статуса (дочерний виджет, place_scope)
+        from PySide6.QtGui import QFontMetrics
+        f = self.powered_font()
         p.setFont(f)
-        p.setPen(QColor("#9d9a86"))
+        p.setPen(QColor(POWERED_COLOR))
         tx = b.right() + 16
-        p.drawText(QPointF(tx, base - 2), "powered by Unknown_Tone")
+        p.drawText(QPointF(tx, base - 2), POWERED)
+        x_end = tx + QFontMetrics(f).horizontalAdvance(POWERED)
         if self.version:
             fv = THEME.font("digits", 15)
             p.setFont(fv)
             p.setPen(THEME.c("hazard"))
-            from PySide6.QtGui import QFontMetrics
-            p.drawText(QPointF(tx + QFontMetrics(f).horizontalAdvance("powered by Unknown_Tone") + 10, base - 1),
-                       self.version)
-        p.setFont(THEME.font("engrave", 13, bold=True))
+            p.drawText(QPointF(x_end + 10, base - 1), self.version)
+            x_end += 10 + QFontMetrics(fv).horizontalAdvance(self.version)
+        fs = THEME.font("engrave", 13, bold=True)
+        p.setFont(fs)
         p.setPen(QColor("#c8c6b4"))
-        p.drawText(QRectF(r.right() - 240, r.top(), 190, r.height()), Qt.AlignVCenter | Qt.AlignRight, self.sub)
+        sub_rect = QRectF(r.right() - 240, r.top(), 190, r.height())
+        p.drawText(sub_rect, Qt.AlignVCenter | Qt.AlignRight, self.sub)
+        self._free = (x_end + 18, sub_rect.right() - QFontMetrics(fs).horizontalAdvance(self.sub) - 18)
+        self.place_scope()
         p.setPen(THEME.c("accent"))
         p.setFont(THEME.font("engrave", 16, bold=True))
         p.drawText(QRectF(r.right() - 44, r.top(), 24, r.height()), Qt.AlignCenter, "▼" if self.open else "▲")

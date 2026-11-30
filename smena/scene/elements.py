@@ -60,7 +60,18 @@ class Element:
         self.gone_from = None      # после мерцания — исчез (доля)
         self.blink_from = -1e9     # №7 мигание (доля)
         self.shake = (-1e9, 0.0, 0.0, 0.0)   # №4: (секунды, направление x, y, амплитуда)
-        self.bounce = -1e9         # №18 отскок (секунды)
+        # 0.3.0 (п. 12): №12 — приближение / удаление (масштаб вокруг центра), №16 — вращение содержимого внутри
+        # неподвижного контура (градусы), №18 — вращение всего круглого элемента (градусы, направление, скорость)
+        self.zoom_from = None      # №12: с какой доли
+        self.zoom_len = 0.0        # … за сколько долей туда и обратно
+        self.zoom_amp = 0.0        # … +1 — к зрителю, −1 — от зрителя (доля размаха)
+        self.scale = 1.0           # масштаб на кадр (выставляет scene/actions.py)
+        self.crot = 0.0            # №16: поворот содержимого, градусы (по часовой +)
+        self.spin = 0.0            # №18: поворот всего элемента, градусы
+        self.spin_dir = 1
+        self.spin_flip = -1e9      # доля последней смены направления (не чаще раза в такт)
+        self.spin_v = 0.0          # … скорость, градусы в секунду (затухает)
+        self.round = None          # круглость маски 0..1 (scene/shape.py; None — ещё не известна)
         self.boost = 1.0           # №14 быстрая смена содержимого — множитель скорости полос
         self.vib = 0.0             # №8 вибрация содержимого, пиксели эталона
         self.rng = rng
@@ -68,6 +79,9 @@ class Element:
         # доля мерцающих — ручка «МЕРЦ» (clock выставляет flick_in на кадр)
         self.appear_u = rng.random()
         self.flick_in = False
+        # ДИФФУЗИЯ (0.2, вкладка ЭФФЕКТЫ): >0 — длительность растворения в долях; въезда и выезда по лучу нет,
+        # элемент проявляется и гаснет на месте (clock выставляет на кадр)
+        self.diffuse = 0.0
         # газетная вырезка (SPEC §4.6): с какой доли, сколько долей, наклон
         self.news_from = None
         self.news_len = 0.0
@@ -107,7 +121,17 @@ class Element:
         """В кадре по расписанию: от начала въезда до конца выезда."""
         if self.t_in is None or beat < self.t_in:
             return False
-        return self.t_out is None or beat <= self.t_out + EXIT_BEATS
+        return self.t_out is None or beat <= self.t_out + max(EXIT_BEATS, self.diffuse)
+
+    def fade(self, beat):
+        """ДИФФУЗИЯ: непрозрачность 0..1 — плавное проявление после t_in и угасание после t_out (S-кривая)."""
+        D = self.diffuse
+        if D <= 0 or self.t_in is None:
+            return 1.0
+        a = min(1.0, max(0.0, (beat - self.t_in) / D))
+        if self.t_out is not None:
+            a = min(a, 1.0 - min(1.0, max(0.0, (beat - self.t_out) / D)))
+        return a * a * (3 - 2 * a)
 
     def visible(self, beat):
         """Виден в этом кадре: расписание + исключения (мерцание, исчезновение) + мигание + PWM."""
@@ -127,6 +151,8 @@ class Element:
         """Позиция с учётом въезда/выезда по лучу."""
         x, y = self.home[0] + self.dx, self.home[1] + self.dy
         sx, sy = self.start
+        if self.diffuse > 0:                                   # ДИФФУЗИЯ: на месте, без луча
+            return x, y
         if self.t_in is not None and beat < self.t_in + entry_beats and not self.flick_in:
             u = max(0.0, (beat - self.t_in) / entry_beats)
             if stepped:

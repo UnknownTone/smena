@@ -10,6 +10,8 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
+from smena.scene.shape import roundness
+
 log = logging.getLogger("smena.assets")
 
 BLUR_W = 48               # ширина подложки: при растяжении билинейно выходит мягкое размытие
@@ -37,7 +39,9 @@ def _box_blur(a, r, axis):
 
 
 def paper(rgba_bytes, w, h, seed):
-    """Бумага газетной вырезки (SPEC §4.6): кайма вокруг силуэта с неровным краем «как от ножниц»
+    """0.3.0: в показе не вызывается — газетные вырезки убраны (вместо фейдера ГАЗЕТА — ГЕОМЕТРИЯ); шейдер их
+    по-прежнему умеет, эталон — tools/render/render_demo.py.
+    Бумага газетной вырезки (SPEC §4.6): кайма вокруг силуэта с неровным краем «как от ножниц»
     и её размытая копия для тени. → (поле M, W2, H2, байты RG: R — бумага, G — размытая бумага)."""
     alpha = np.frombuffer(rgba_bytes, np.uint8).reshape(h, w, 4)[..., 3] > 127
     r = int(min(max(round(0.035 * min(w, h)), 3), 14))         # ширина каймы
@@ -58,11 +62,59 @@ def paper(rgba_bytes, w, h, seed):
     return M, W2, H2, rg.tobytes()
 
 
+def light_patches(img, n_max=10):
+    """ПРОЕКЦИИ СВЕТА: самые яркие места фото — фотографическими кусками с мягкой альфой.
+    img — QImage фото. → [(cx, cy, w, h — доли фото), (w, h, байты RGBA)]."""
+    if img.width() > 960:
+        img = img.scaledToWidth(960, Qt.SmoothTransformation)
+    W, H, data = _rgba(img)
+    a = np.frombuffer(data, np.uint8).reshape(H, W, 4).astype(np.float32) / 255
+    lum = a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
+    thr = max(0.62, float(np.percentile(lum, 97.5)))
+    c = max(8, W // 40)                                   # клетка поиска
+    gh, gw = H // c, W // c
+    if gh < 2 or gw < 2:
+        return []
+    cell = lum[:gh * c, :gw * c].reshape(gh, c, gw, c)
+    bright = np.clip(cell - (thr - 0.12), 0, None).mean(axis=(1, 3))
+    cm = cell.mean(axis=(1, 3))
+    k = 3                                                 # фон вокруг: среднее по 7×7 клеток
+    pad = np.pad(cm, k, mode="edge")
+    around = sum(pad[k + dy:k + dy + gh, k + dx:k + dx + gw] for dy in range(-k, k + 1) for dx in range(-k, k + 1))
+    around = around / (2 * k + 1) ** 2
+    # огни, а не небо: яркое на тёмном окружении; большие ровные светлые области (небо, стена) — штраф
+    excess = bright * np.clip((cm - around) * 4 + 0.15, 0, 1.5)
+    excess[around > thr - 0.18] = 0                        # вокруг тоже светло — это небо / стена, не огонь
+    out, taken = [], np.zeros_like(excess, bool)
+    for _ in range(n_max):
+        j, i = np.unravel_index(np.argmax(np.where(taken, -1, excess)), excess.shape)
+        if excess[j, i] <= 0.01:
+            break
+        r = 1                                              # кусок: 3×3 клетки вокруг, растёт по яркости
+        while r < 3 and excess[max(0, j - r - 1):j + r + 2, max(0, i - r - 1):i + r + 2].mean() > 0.6 * excess[j, i] * 0.3:
+            r += 1
+        taken[max(0, j - r):j + r + 1, max(0, i - r):i + r + 1] = True
+        y0, y1 = max(0, (j - r) * c), min(H, (j + r + 1) * c)
+        x0, x1 = max(0, (i - r) * c), min(W, (i + r + 1) * c)
+        crop = a[y0:y1, x0:x1].copy()
+        cl = lum[y0:y1, x0:x1]
+        yy, xx = np.mgrid[0:y1 - y0, 0:x1 - x0]
+        edge = np.clip(1 - np.hypot((xx / max(1, x1 - x0 - 1) - 0.5) * 2, (yy / max(1, y1 - y0 - 1) - 0.5) * 2), 0, 1)
+        al = np.clip((cl - (thr - 0.2)) / 0.2, 0, 1) * edge ** 0.7
+        crop[..., 3] = al
+        rgba = (crop * 255).astype(np.uint8)
+        out.append((((x0 + x1) / 2 / W, (y0 + y1) / 2 / H, (x1 - x0) / W, (y1 - y0) / H),
+                    (x1 - x0, y1 - y0, rgba.tobytes())))
+    return out
+
+
 class PhotoAssets:
     def __init__(self, key):
         self.key = key
         self.images = {}          # имя → (w, h, байты RGBA)
         self.papers = {}          # имя элемента → (поле M, w, h, байты RG) — газетные вырезки
+        self.patches = []         # ПРОЕКЦИИ СВЕТА: яркие куски фото (light_patches)
+        self.shapes = {}          # 0.3.0: имя элемента → {"round": круглость 0..1} (scene/shape.py)
 
 
 class AssetLoader:
@@ -111,7 +163,16 @@ class AssetLoader:
                     im = QImage(str(entry.cache / el["file"]))
                     if not im.isNull():
                         a.images[el["file"]] = w, h, data = _rgba(im)
-                        a.papers[el["file"]] = paper(data, w, h, seed=hash((k, el["file"])) & 0xFFFFFFFF)
+                        a.shapes[el["file"]] = {"round": roundness(data, w, h)}
+                src = QImage()
+                if entry.source and entry.source.exists():          # исходное фото (с элементами), поворот EXIF
+                    from PySide6.QtGui import QImageReader
+                    rd = QImageReader(str(entry.source))
+                    rd.setAutoTransform(True)
+                    src = rd.read()
+                if src.isNull() or abs(src.width() / max(1, src.height()) - bg.width() / max(1, bg.height())) > 0.02:
+                    src = bg                                         # нет фото или другой кадр — фон кеша
+                a.patches = light_patches(src)
             except Exception:
                 log.exception("фото не загружено: %s", entry.cache)
             with self._lock:

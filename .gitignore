@@ -11,3 +11,4 @@ demo/
 *.mp4
 # локальные настройки прототипа
 app/settings.json
+*.lnk

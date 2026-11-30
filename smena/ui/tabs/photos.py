@@ -39,13 +39,17 @@ class PhotosTab(QWidget):
         g = QGridLayout()
         g.setHorizontalSpacing(6)
         self.edits = {}
-        for row, (name, key, tip) in enumerate((("ФОТО", "photos_dir", "Папка с фото"),
-                                                ("КЕШ", "cache_dir", "Папка кеша"))):
+        for row, (name, key, tip, hint) in enumerate((
+                ("ФОТО", "photos_dir", "Папка с фото", "папка с фотографиями набора; порядок — по именам файлов"),
+                ("КЕШ", "cache_dir", "Папка кеша", "папка кеша набора: вырезанные элементы, фоны, таблицы триггеров "
+                                                   "(кнопка «Подготовить фото» складывает их сюда)"))):
             g.addWidget(lbl(name, "dim"), row, 0)
             e = QLineEdit(win.settings[key])
+            e.setToolTip(hint + " — можно вписать путь вручную")
             e.editingFinished.connect(lambda k=key, e=e: self._set_path(k, e.text()))
             g.addWidget(e, row, 1)
             b = QPushButton("Выбрать…")
+            b.setToolTip(f"выбрать: {hint}")
             b.clicked.connect(lambda _=False, k=key, t=tip: self._choose_dir(k, t))
             g.addWidget(b, row, 2)
             self.edits[key] = e
@@ -56,6 +60,7 @@ class PhotosTab(QWidget):
         row = QHBoxLayout()
         row.addStretch()
         self.refresh_btn = QPushButton("Обновить")
+        self.refresh_btn.setToolTip("перечитать папку фото и кеш (если добавили или удалили фото)")
         self.refresh_btn.clicked.connect(self.rescan)
         row.addWidget(self.refresh_btn)
         self.prep = QPushButton("Подготовить фото")
@@ -63,6 +68,7 @@ class PhotosTab(QWidget):
         self.prep.clicked.connect(self.start_prep)
         row.addWidget(self.prep)
         self.stop_btn = QPushButton("Стоп")
+        self.stop_btn.setToolTip("остановить подготовку фото (уже готовые фото останутся в кеше)")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.runner.stop)
         row.addWidget(self.stop_btn)
@@ -112,6 +118,8 @@ class PhotosTab(QWidget):
             e.editingFinished.connect(lambda k=key, e=e: self._set_prep_path(k, e.text()))
             pg.addWidget(e, r, 1)
             b = QPushButton("Выбрать…")
+            b.setToolTip("выбрать python с нейросетями (.venv-prep\\Scripts\\python.exe)" if is_file
+                         else "выбрать папку скриптов подготовки (tools\\prep)")
             b.clicked.connect(lambda _=False, k=key, f=is_file: self._choose_prep(k, f))
             pg.addWidget(b, r, 2)
             self.paths[key] = e
@@ -182,6 +190,58 @@ class PhotosTab(QWidget):
         self.path_state.style().polish(self.path_state)
         return not probs
 
+    # ------------------------------------------------- 0.3.0: знакомые наборы
+    def remember_set(self):
+        """Текущий набор (папка фото + кеш + таблица триггеров) — в начало списка знакомых (до 20)."""
+        s = self.win.settings
+        cur = {"photos_dir": s["photos_dir"], "cache_dir": s["cache_dir"], "trigger_config": s["trigger_config"]}
+        known = [k for k in s.v.get("known_sets", []) if k.get("photos_dir") != cur["photos_dir"]]
+        s["known_sets"] = [cur] + known[:19]
+
+    def known_sets(self):
+        """Знакомые наборы, у которых есть кеш (порядок — как выбирались)."""
+        out = []
+        s = self.win.settings
+        if len(s.v.get("known_sets", [])) < 2:              # первый раз: соседние папки с готовым кешем
+            base = Path(s["photos_dir"])
+            found = []
+            for root in {base, base.parent}:
+                if not root.is_dir():
+                    continue
+                for d in [root, *[x for x in root.iterdir() if x.is_dir()]]:
+                    for c in d.glob("*_cache"):
+                        if (c / "elements").is_dir() and str(d) != s["photos_dir"]:
+                            found.append({"photos_dir": str(d), "cache_dir": str(c), "trigger_config": None})
+            have = {k["photos_dir"] for k in s.v.get("known_sets", [])}
+            s["known_sets"] = s.v.get("known_sets", []) + [f for f in found if f["photos_dir"] not in have][:19]
+        for k in self.win.settings.v.get("known_sets", []):
+            c = Path(k.get("cache_dir") or "")
+            if c.is_dir() and any(c.iterdir()):
+                out.append(k)
+        return out
+
+    def step_set(self, d):
+        """◀ / ▶ наборов: соседний знакомый набор по кругу; смена — на ближайшей смене фото (как при выборе папки)."""
+        sets = self.known_sets()
+        if len(sets) < 2:
+            self.win.engine.log_event("наборы: знакомый набор один — откройте другую папку на вкладке ФОТО")
+            return None
+        s = self.win.settings
+        i = next((j for j, k in enumerate(sets) if k["photos_dir"] == s["photos_dir"]), 0)
+        nxt = sets[(i + d) % len(sets)]
+        s["photos_dir"], s["cache_dir"] = nxt["photos_dir"], nxt["cache_dir"]
+        if nxt.get("trigger_config"):
+            s["trigger_config"] = nxt["trigger_config"]
+        for key in ("photos_dir", "cache_dir"):
+            self.edits[key].setText(s[key])
+        s.save()
+        self.rescan()
+        cfg = nxt.get("trigger_config")
+        if cfg and cfg in self.win.params.trigger_names(s["cache_dir"]):
+            self.win.triggers_tab.load_cfg(cfg)
+        self.win.engine.log_event(f"набор: {Path(nxt['photos_dir']).name}")
+        return nxt
+
     # ----------------------------------------------------------------- список
     def rescan(self):
         s = self.win.settings
@@ -207,6 +267,8 @@ class PhotosTab(QWidget):
                              + (" · только кеш (исходных фото нет)" if no_src else ""))
         self.prep.setText(f"Подготовить фото ({missing})" if missing else "Подготовить фото")
         self.win.library_changed(self.entries)
+        if any(e.ready for e in self.entries):
+            self.remember_set()
 
     def missing(self):
         """Фото без готового кеша (есть исходный файл)."""
@@ -231,9 +293,14 @@ class PhotosTab(QWidget):
         self.win.engine.log_event(f"подготовка фото: {len(miss)} шт.")
         from smena.editor.train import MODEL_PATH
         model = MODEL_PATH if s.v.get("prep_use_model") and MODEL_PATH.is_file() else None
+        bias = float(s.v.get("prep_select_bias", 50))
         if model:
-            self._log(f"отбор — моделью по разметке ({MODEL_PATH.name})")
-        self.runner.start(s["prep_python"], s["prep_scripts"], s["photos_dir"], s["cache_dir"], miss, model=model)
+            from smena.editor import train
+            m = train.load_model()
+            self._log(f"отбор — моделью по разметке ({MODEL_PATH.name}); "
+                      + (train.sel_model.bias_text(m, bias) if m else ""))
+        self.runner.start(s["prep_python"], s["prep_scripts"], s["photos_dir"], s["cache_dir"], miss, model=model,
+                          bias=bias)
 
     def _log(self, text):
         self.log.appendPlainText(text)

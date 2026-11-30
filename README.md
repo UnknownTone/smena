@@ -38,6 +38,12 @@ We have theories. None of them hold up in daylight.
 - **A control bay** — past, master, dropout, glide, slowdown, period. Do not touch PERIOD after midnight.
 - **Four LFOs with patch cables.** Drag a wire from any oscillator to any fader. The scope shows you the
   wave. It does not show you the consequences.
+- **FX IN** — a crossfader for the chaos itself: eight curves on a tiny green screen, once per photo or
+  once per night. Lets the pictures clear their throat before they start shouting.
+- **GEOMETRY** — one fader that melts the cut-outs: sharp at zero, puddled at fifty, near-perfect ovals
+  at a hundred. Balconies become moons. Nobody asked for this.
+- **A trigger page that talks back** — what each nerve hears, what it does, how often it fired tonight,
+  and how far it is from firing right now.
 - **Presets** — *slow*, *medium*, *trance*. Pick one according to how the night is going.
 - **REC** — one button, a lamp, and whatever just happened is an MP4 in `Movies/SMENA`. Evidence.
 - **OUTPUT** — a borderless window for the projector, a warp grid and a mask for crooked walls,

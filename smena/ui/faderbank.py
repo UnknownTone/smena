@@ -10,7 +10,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from smena.triggers_table import BANK_SKIP, GAIN_RANGE, GLOBALS, SENS_RANGE, TRIGGERS
+from smena.triggers_table import BANK_SKIP, GAIN_RANGE, GLOBALS, SENS_RANGE, SOUND, TRIGGERS, trigger_tip
 from smena.ui.theme import THEME
 from smena.ui.widgets import Fader, Jack, Knob, Lamp, Meter
 
@@ -22,6 +22,28 @@ def _label(text, role, align=Qt.AlignCenter):
     return lb
 
 
+class SoundTag(QWidget):
+    """0.3.0: мелкая вертикальная подпись слева от фейдера — что канал слышит в звуке (снизу вверх)."""
+
+    def __init__(self, text, tip=""):
+        super().__init__()
+        self.text = text
+        self.f = THEME.font("engrave", 9)
+        self.setFixedWidth(12)
+        self.setMinimumHeight(60)
+        self.setToolTip(tip)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.TextAntialiasing)
+        p.setFont(self.f)
+        p.setPen(QColor("#b9b78e"))
+        p.translate(0, self.height())
+        p.rotate(-90)
+        p.drawText(QRectF(0, 0, self.height(), self.width()), Qt.AlignCenter, self.text)
+        p.end()
+
+
 class TriggerChannel(QFrame):
     manual = Signal(int)      # ручной запуск ▶
 
@@ -29,7 +51,7 @@ class TriggerChannel(QFrame):
         super().__init__()
         self.t, self.params, self.variant = trig, params, variant
         self.setFixedWidth(width)
-        self.setToolTip(f"№{trig.n} {trig.short} — {trig.name}\n{trig.kind}: {trig.action}")
+        self.setToolTip(trigger_tip(trig.n))                 # 0.3.0 п. 8: тексты — triggers_table
         role = "engrave" if variant == "body" else ""
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
@@ -40,9 +62,9 @@ class TriggerChannel(QFrame):
         row = QHBoxLayout()
         row.setSpacing(4)
         self.lamp = Lamp(variant, 9)
-        self.lamp.setToolTip("лампа — срабатывание триггера")
+        self.lamp.setToolTip(trigger_tip(trig.n, "lamp"))
         self.meter = Meter(variant, 10)
-        self.meter.setToolTip(f"уровень признака: {trig.name}")
+        self.meter.setToolTip(trigger_tip(trig.n, "meter"))
         self.meter.setFixedSize(6, 34)
         row.addStretch()
         row.addWidget(self.lamp, 0, Qt.AlignTop)
@@ -52,20 +74,27 @@ class TriggerChannel(QFrame):
 
         n = trig.n
         self.gain = Fader(*GAIN_RANGE, 100.0, 1.0, label=f"№{n} {trig.short} · СИЛА", unit="%", variant=variant,
-                          marks=(0, 100, 200), hint=f"сила действия: {trig.action}")
-        v.addWidget(self.gain, 1)
+                          marks=(0, 100, 200), hint=trigger_tip(n, "gain", head=False))
+        frow = QHBoxLayout()                                # подпись «что слышит» — рядом с фейдером
+        frow.setSpacing(0)
+        frow.setContentsMargins(0, 0, 0, 0)
+        self.sound = SoundTag(SOUND[n], trigger_tip(n, "meter"))
+        frow.addWidget(self.sound)
+        frow.addWidget(self.gain, 1)
+        v.addLayout(frow, 1)
         self.jack = Jack(patch, f"t{trig.n}.gain") if patch else None
         if self.jack:
             patch.register(self.jack)
+            self.jack.setToolTip(trigger_tip(n, "jack"))
             v.addWidget(self.jack, 0, Qt.AlignHCenter)
         row2 = QHBoxLayout()
         row2.setSpacing(2)
         self.sens = Knob(*SENS_RANGE, 100.0, 1.0, label=f"№{n} {trig.short} · ЧУВСТВ.", unit="%", variant=variant,
-                         size=24, hint=f"чувствительность — порог срабатывания по признаку «{trig.name}»; "
-                                       "больше — срабатывает чаще")
+                         size=24, hint=trigger_tip(n, "sens", head=False))
         row2.addWidget(self.sens)
         self.play = QPushButton("▶")
-        self.play.setToolTip(f"▶ запустить действие №{n} вручную: {trig.action}")
+        self.play.setToolTip(trigger_tip(n, "play") if trig.manual else
+                             f"№{n:02d} {trig.short} · действует непрерывно, ручного запуска нет")
         self.play.setFixedSize(22, 22)
         self.play.setEnabled(trig.manual)
         if not trig.manual:
@@ -75,7 +104,7 @@ class TriggerChannel(QFrame):
 
         self.on = QPushButton("ВКЛ")
         self.on.setCheckable(True)
-        self.on.setToolTip(f"ВКЛ / ВЫКЛ триггер №{n} {trig.short}")
+        self.on.setToolTip(trigger_tip(n, "on"))
         self.on.setFixedHeight(22)
         v.addWidget(self.on)
         for b in (self.on, self.play):
@@ -107,8 +136,6 @@ class TriggerChannel(QFrame):
 
 
 class GlobalChannel(QFrame):
-    news = Signal()
-
     def __init__(self, g, params, variant="body", width=58, patch=None):
         super().__init__()
         self.g, self.params = g, params
@@ -290,7 +317,6 @@ class TriggerBank(QFrame):
 
 class GlobalBank(QFrame):
     """Правый банк: глобальные фейдеры."""
-    news = Signal()
 
     def __init__(self, params, patch):
         super().__init__()
@@ -303,7 +329,6 @@ class GlobalBank(QFrame):
             if g.key in BANK_SKIP:                      # СДВИГ и FX — ручки наверху
                 continue
             ch = GlobalChannel(g, params, "body", width=52, patch=patch)
-            ch.news.connect(self.news)
             self.globals[g.key] = ch
         h.addWidget(Strip(list(self.globals.values())), 1)
 

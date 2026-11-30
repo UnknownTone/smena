@@ -75,6 +75,13 @@ class Hud(QWidget):
         self.idle = False         # фото нет — со дна коробки смотрит глаз
         self._eye = None
 
+    def message_rect(self, w, h):
+        """Где надпись: под глазом (0.2 — не наезжает на него), без глаза — по центру."""
+        eb = getattr(self, "_eye_bottom", None)
+        top = eb + max(14.0, h * 0.03) if eb is not None else h / 2 - 12
+        top = min(top, h - 60)
+        return QRectF(24, top, w - 48, h - top - 20)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -85,12 +92,13 @@ class Hud(QWidget):
         for x, y, dx, dy in ((m, m, 1, 1), (w - m, m, -1, 1), (m, h - m, 1, -1), (w - m, h - m, -1, -1)):
             p.drawLine(x, y, x + dx * L, y)
             p.drawLine(x, y, x, y + dy * L)
+        self._eye_bottom = None
         if self.idle:
             self._paint_eye(p, w, h)
         if self.message:
             p.setFont(THEME.font("screen", 15))
             p.setPen(THEME.c("screen_warn"))
-            p.drawText(self.rect(), Qt.AlignCenter, self.message)
+            p.drawText(self.message_rect(w, h), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self.message)
         if not self.show_hud:
             p.end()
             return
@@ -134,8 +142,10 @@ def _eye_paint(self, p, w, h):
                                  Qt.SmoothTransformation)
     breath = 0.5 + 0.5 * math.sin(time.perf_counter() * 2 * math.pi / 6.0)
     p.setOpacity(0.16 + 0.12 * breath)
-    p.drawPixmap(int((w - pm.width()) / 2), int((h - pm.height()) / 2 - h * 0.04), pm)
+    y = int((h - pm.height()) / 2 - h * 0.04)
+    p.drawPixmap(int((w - pm.width()) / 2), y, pm)
     p.setOpacity(1.0)
+    self._eye_bottom = y + pm.height()
 
 
 Hud._paint_eye = _eye_paint

@@ -2,7 +2,9 @@ r"""Упаковка готовой сборки PyInstaller в файл для 
   Windows: Inno Setup → SMENA_Setup-<версия>.exe   (ISCC из Program Files или из PATH)
   macOS:   SMENA-<версия>-mac-arm64.dmg (SMENA.app + ярлык «Программы», hdiutil)
 
-Запуск: python tools/build/package.py [папка dist]   (по умолчанию build/dist)
+  Windows, лёгкая портативная (0.3.0): SMENA-<версия>-win-x64.zip — папка SMENA + NVIDIA.cmd + ПРОЧТИ.txt
+
+Запуск: python tools/build/package.py [папка dist] [--zip]   (по умолчанию build/dist; --zip — без Inno Setup)
 """
 import os
 import shutil
@@ -35,6 +37,23 @@ def windows(dist):
                     str(ROOT / "packaging" / "smena.iss")], check=True)
 
 
+def portable(dist):
+    """Windows без установщика: zip с папкой SMENA (exe, _internal) и двумя файлами из packaging/win."""
+    import zipfile
+    src = dist / "SMENA"
+    if not (src / "SMENA.exe").is_file():
+        sys.exit(f"нет сборки: {src}")
+    out = OUT / f"SMENA-{VERSION}-win-x64.zip"
+    out.unlink(missing_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for f in sorted(src.rglob("*")):
+            if f.is_file():
+                z.write(f, Path("SMENA") / f.relative_to(src))
+        for f in (ROOT / "packaging" / "win").iterdir():
+            z.write(f, Path("SMENA") / f.name)
+    print("готово:", out)
+
+
 def mac(dist):
     app = dist / "SMENA.app"
     if not app.is_dir():
@@ -54,9 +73,12 @@ def mac(dist):
 
 
 def main():
-    dist = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "dist"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    dist = Path(args[0]) if args else ROOT / "build" / "dist"
     OUT.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
+    if sys.platform == "win32" and "--zip" in sys.argv:
+        portable(dist)
+    elif sys.platform == "win32":
         windows(dist)
     elif sys.platform == "darwin":
         mac(dist)

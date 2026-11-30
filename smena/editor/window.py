@@ -6,7 +6,7 @@
 Мышь: клик по элементу — убрать; по кандидату — сделать элементом; в пустое место — маска SAM 2 по точке;
 Shift+клик — добавить точку к последней маске SAM, Alt+клик — отрицательная точка; Ctrl+клик — выделить элемент.
 Клавиши: ← → / PgUp PgDn — фото; Space — проверено и дальше; G — объединить; Del — убрать выделенные;
-H — верх/низ; R — маска/прямоугольник; X — полярность; P — пауза; B — собрать фото; M — предложить моделью;
+H — верх/низ; R — маска/прямоугольник; X — полярность; P — пауза; B — сохранить 1 фото (LaMa); M — версия ИИ;
 Ctrl+Z / Ctrl+Y — отмена / повтор; C / E / L — кандидаты / элементы / линия.
 
 0.1.2 — панель инструментов над холстом: поворот фото ⟲ ⟳, отражение ⇋, выравнивание горизонта (меняют исходное
@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QProcess, QProcessEnvironment, Qt
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, Signal
 from PySide6.QtGui import QImage, QKeySequence, QPixmap, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
                                QHBoxLayout,
@@ -76,7 +76,18 @@ def current_items(entry):
     return [(k, s, i) for i, (k, s) in enumerate(elements_of(entry), 1)]
 
 
+
+class StatusLabel(QLabel):
+    """Подпись статуса редактора, которая сообщает о каждом новом тексте (для бегущей строки главного окна)."""
+    changed = Signal(str)
+
+    def setText(self, text):
+        super().setText(text)
+        self.changed.emit(text)
+
 class EditorWindow(QMainWindow):
+    trained = Signal()                                     # 0.3.1: фоновое обучение закончилось
+
     def __init__(self, main):
         super().__init__()
         self.main = main
@@ -201,26 +212,59 @@ class EditorWindow(QMainWindow):
         rv.addLayout(op)
 
         rv.addWidget(lbl("СБОРКА И ОБУЧЕНИЕ", "title"))
-        b1 = QPushButton("Собрать фото B (LaMa)")
+        b1 = QPushButton("Сохранить 1 фото (LaMa) · B")
+        b1.setToolTip("сохранить это фото: вырезать отмеченные элементы в PNG и заново дорисовать фон под ними "
+                      "нейросетью LaMa (~20 с). Пока не сохранено — показ берёт старые элементы")
         b1.clicked.connect(lambda: self.build([self.stem]))
-        b2 = QPushButton("Собрать все изменённые")
+        b2 = QPushButton("Сохранить все изменённые фото")
+        b2.setToolTip("то же для всех фото набора, где вы что-то меняли и ещё не сохранили (по очереди, LaMa)")
         b2.clicked.connect(self.build_all)
-        b3 = QPushButton("Предложить моделью M")
+        b3 = QPushButton("Версия ИИ · M")
+        b3.setToolTip("версия ИИ: обученная модель сама отмечает, какие куски фото стоит сделать элементами. "
+                      "Это только предложение — поправьте руками и нажмите Space")
         b3.clicked.connect(self.model_suggest)
         b4 = QPushButton("Обучить модель")
+        b4.setToolTip("ОБУЧИТЬ МОДЕЛЬ — программа учится на ваших решениях.\n"
+                      "Каждый раз, когда вы отмечаете фото (Space), запоминается, какие куски вы взяли в элементы, "
+                      "а какие нет. «Обучить» пересчитывает по всем этим отметкам простую модель: по размеру, форме, "
+                      "контрасту, цвету, положению куска она угадывает, взяли бы вы его. Нужно от 30 отметок; чем "
+                      "больше фото размечено — тем точнее.\n"
+                      "Модель — файл data/labels/model.json. Её использует «Версия ИИ» здесь и, если стоит галочка "
+                      "ниже, «Подготовить фото» для новых наборов — тогда элементы выбираются «как выбрали бы вы», "
+                      "а не по общим правилам. Под кнопкой — насколько модель угадывает на проверке")
         b4.clicked.connect(self.train_model)
         for b in (b1, b2, b3, b4):
             rv.addWidget(b)
-        self.use_model = QCheckBox("модель — при «Подготовить фото»")
+        self.use_model = QCheckBox("версия ИИ — при «Подготовить фото»")
         self.use_model.setChecked(bool(self.settings.v.get("prep_use_model")))
         self.use_model.toggled.connect(self._use_model)
         rv.addWidget(self.use_model)
+        bias_row = QHBoxLayout()                           # 0.3.1: ОТБОР — строже ↔ щедрее (порог модели)
+        bias_row.addWidget(lbl("ОТБОР: строже", "dim"))
+        self.bias = QSlider(Qt.Horizontal)
+        self.bias.setRange(0, 100)
+        self.bias.setValue(int(self.settings.v.get("prep_select_bias", 50)))
+        self.bias.setToolTip("ОТБОР — сколько кусков берёт модель («Версия ИИ» и «Подготовить фото» с галочкой).\n"
+                             "Влево — строже: меньше элементов, почти без лишнего, но часть нужного пропустит.\n"
+                             "Вправо — щедрее: почти всё нужное, но и лишнего больше (его снимать руками).\n"
+                             "Середина — как обучено (лучшее равновесие на проверке). Под ручкой — что будет "
+                             "по проверке на ваших отметках")
+        self.bias.valueChanged.connect(self._set_bias)
+        bias_row.addWidget(self.bias, 1)
+        bias_row.addWidget(lbl("щедрее", "dim"))
+        rv.addLayout(bias_row)
+        self.bias_info = lbl("", "dim")
+        self.bias_info.setWordWrap(True)
+        rv.addWidget(self.bias_info)
         self.model_info = lbl("", "dim")
         rv.addWidget(self.model_info)
+        how = lbl("Обучить модель — программа учится на ваших отметках (Space): какие куски вы берёте в элементы. "
+                  "Потом «Версия ИИ» и подготовка новых наборов выбирают элементы в вашем вкусе.", "dim")
+        rv.addWidget(how)
         right.setFixedWidth(360)
         h.addWidget(right)
 
-        self.status = QLabel()
+        self.status = StatusLabel()                        # 0.2.1: текст дублируется в строку статуса главного окна
         self.statusBar().addWidget(self.status, 1)
         self._model_info()
 
@@ -869,11 +913,19 @@ class EditorWindow(QMainWindow):
     # ------------------------------------------------------------------ модель
     def _model_info(self):
         m = train.load_model()
-        self.model_info.setText(train.describe(m) if m else "модели пока нет — разметьте фото (Space) и «Обучить»")
+        self.model_info.setText(train.describe(m) if m else "модели пока нет — отметьте фото (Space) и нажмите «Обучить модель»")
+        if hasattr(self, "bias_info"):
+            self.bias_info.setText(train.sel_model.bias_text(m, self.bias.value()) if m else "")
 
     def _use_model(self, on):
         self.settings["prep_use_model"] = bool(on)
         self.settings.save()
+
+    def _set_bias(self, v):
+        self.settings["prep_select_bias"] = int(v)
+        self.settings.save()
+        m = train.load_model()
+        self.bias_info.setText(train.sel_model.bias_text(m, v) if m else "")
 
     def model_suggest(self):
         m = train.load_model()
@@ -884,9 +936,10 @@ class EditorWindow(QMainWindow):
             self.status.setText("признаки фото ещё считаются (SAM-сервер) — попробуйте через пару секунд")
             return
         probs = sorted(((train.proba(f, m), int(n)) for n, f in self.pd.features.items()), reverse=True)
+        thr = train.sel_model.pick_threshold(m, self.bias.value())
         picked = []
         for p, n in probs:
-            if p < m.get("threshold", 0.5) or len(picked) >= MAX_ELEMENTS:
+            if p < thr or len(picked) >= MAX_ELEMENTS:
                 break
             mk = self.pd.cand_mask(n)
             if all((mk & self.pd.cand_mask(q)).sum() / min(mk.sum(), self.pd.cand_mask(q).sum()) < MAX_OVERLAP
@@ -902,13 +955,30 @@ class EditorWindow(QMainWindow):
         self.refresh()
 
     def train_model(self):
-        try:
-            m = train.train()
-        except Exception as e:
-            QMessageBox.warning(self, "Обучение", str(e))
+        """0.3.1: обучение в фоне (две модели × 5 проверок — ~10 с), окно не замирает."""
+        import threading
+        if getattr(self, "_training", False):
             return
+        self._training = True
+        self.model_info.setText("обучаю: регрессия и бустинг деревьев, проверка по фото… (~10–20 с)")
+        res = {}
+
+        def work():
+            try:
+                res["m"] = train.train()
+            except Exception as e:                          # noqa: BLE001 — показать автору
+                res["e"] = e
+            self.trained.emit()
+        self.trained.connect(lambda: self._trained(res), Qt.SingleShotConnection)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _trained(self, res):
+        self._training = False
         self._model_info()
-        QMessageBox.information(self, "Обучение", train.describe(m))
+        if "e" in res:
+            QMessageBox.warning(self, "Обучение", str(res["e"]))
+        else:
+            QMessageBox.information(self, "Обучение", train.describe(res["m"]))
 
     def closeEvent(self, e):
         self.sam.stop()

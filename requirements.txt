@@ -1,0 +1,7 @@
+# Живая программа (app/) и анализ музыки (tools/analysis/)
+# Проверено: Python 3.14.8, Windows 11
+numpy>=2.0
+soundcard>=0.4.6
+pygame-ce>=2.5
+moderngl>=5.12
+customtkinter>=5.2

@@ -3,6 +3,8 @@
 Четыре LFO: форма (синус / треугольник / пила / меандр / S&H), скорость, глубина, синхронизация с BPM.
 Провод «LFO i → фейдер» добавляет к положению фейдера depth · lfo(t) · ½ диапазона; к одному фейдеру можно
 подать несколько проводов — они складываются. Сцена берёт значения через `Modulation.v(key)`, а не из Params.
+0.2.1: LFO качает другой LFO — провода в гнёзда СКОР / ГЛУБ (`lfo{j}.rate` / `lfo{j}.depth`, значение источника
+с прошлого кадра — без петель) и СИНК (`lfo{j}.sync_in`: источник прошёл цикл → фаза приёмника с нуля).
 """
 import math
 import random
@@ -45,20 +47,37 @@ class Lfo:
         self._sh = 0.0
         self.value = 0.0
         self.rng = random.Random(i * 7919)
+        self.rate_eff = None          # скорость / глубина с учётом других LFO (None — как на ручке)
+        self.depth_eff = None
+        self.wrapped = False          # прошёл цикл в этом кадре (для СИНК других)
+        self._sync_off = 0.0          # сдвиг фазы после СИНК в режиме BPM
 
     def k(self, name):
         return self.p[f"lfo{self.i}.{name}"]
 
+    def rate(self):
+        return self.k("rate") if self.rate_eff is None else self.rate_eff
+
+    def depth(self):
+        return self.k("depth") if self.depth_eff is None else self.depth_eff
+
+    def reset(self, beat):
+        """СИНК: фаза с нуля (в режиме BPM — сдвиг относительно сетки)."""
+        if self.k("sync"):
+            self._sync_off = beat / rate_beats(self.rate())
+        self.phase = 0.0
+
     def update(self, dt, beat):
         """Фаза: в режиме BPM — от доли сцены (цикл стоит на сетке), иначе — от времени."""
         if self.k("sync"):
-            total = beat / rate_beats(self.k("rate"))
+            total = beat / rate_beats(self.rate()) - self._sync_off
             self.phase = total % 1.0
             cycle = math.floor(total)
         else:
-            self.phase += dt * rate_hz(self.k("rate"))
+            self.phase += dt * rate_hz(self.rate())
             cycle = self._cycle + int(self.phase)
             self.phase %= 1.0
+        self.wrapped = cycle != self._cycle
         if cycle != self._cycle:
             self._cycle = cycle
             self._sh = self.rng.uniform(-1, 1)
@@ -82,13 +101,26 @@ class Modulation:
         now = time.perf_counter() if now is None else now
         dt = 0.0 if self._t is None else min(0.2, now - self._t)
         self._t = now
+        wires = [(int(i), k) for i, k in self.p["lfo.wires"] if 1 <= int(i) <= len(self.lfos)]
+        prev = [lfo.value for lfo in self.lfos]       # LFO → LFO: значения с прошлого кадра (без петель)
+        for lfo in self.lfos:
+            for name in ("rate", "depth"):
+                key = f"lfo{lfo.i}.{name}"
+                d = sum(prev[i - 1] * self.lfos[i - 1].k("depth") / 100.0 * 50.0
+                        for i, k in wires if k == key and i != lfo.i)
+                setattr(lfo, f"{name}_eff", None if d == 0 else min(100.0, max(0.0, lfo.k(name) + d)))
         vals = [lfo.update(dt, beat) for lfo in self.lfos]
+        for i, key in wires:                          # СИНК: источник прошёл цикл → приёмник с нуля
+            if key.endswith(".sync_in") and self.lfos[i - 1].wrapped:
+                j = int(key[3:key.index(".")])
+                if j != i and 1 <= j <= len(self.lfos):
+                    self.lfos[j - 1].reset(beat)
         off = {}
-        for i, key in self.p["lfo.wires"]:
+        for i, key in wires:
             r = RANGES.get(key)
-            if r is None or not (1 <= i <= len(vals)):
+            if r is None or key.startswith("lfo"):
                 continue
-            depth = self.p[f"lfo{i}.depth"] / 100.0
+            depth = self.lfos[i - 1].depth() / 100.0
             off[key] = off.get(key, 0.0) + vals[i - 1] * depth * (r[1] - r[0]) / 2
         self.offsets = off
 

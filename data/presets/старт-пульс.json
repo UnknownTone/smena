@@ -1,0 +1,47 @@
+{
+ "T": 8,
+ "tr.kind": 3,
+ "tr.dur": 2,
+ "tr.curve": 40,
+ "tr.quant": 1,
+ "tr.rand": 0,
+ "gran": 28,
+ "orig": 25,
+ "orig.flash": 25,
+ "orig.hold": 0.3,
+ "fx": 140,
+ "strips": 140,
+ "fx.rgb.on": true,
+ "fx.rgb.amt": 40,
+ "fx.mosaic.on": true,
+ "fx.mosaic.amt": 30,
+ "fxin": 100,
+ "fxin.mode": 1,
+ "fxin.curve": 3,
+ "lfo1.wave": 3,
+ "lfo1.rate": 65.0,
+ "lfo1.depth": 50.0,
+ "lfo1.sync": true,
+ "lfo2.wave": 4,
+ "lfo2.rate": 50.0,
+ "lfo2.depth": 100.0,
+ "lfo2.sync": true,
+ "lfo3.wave": 1,
+ "lfo3.rate": 40.0,
+ "lfo3.depth": 45.0,
+ "lfo3.sync": true,
+ "lfo.wires": [
+  [
+   1,
+   "t4.gain"
+  ],
+  [
+   2,
+   "tr.kind"
+  ],
+  [
+   3,
+   "fx.mosaic.amt"
+  ]
+ ]
+}

@@ -1,261 +1,702 @@
 """Руководство SMENA (docs/manual/smena_manual.html) — в стиле логотипа с глазом: бирюзовый металл с ржавчиной,
-жёлтое «око», пиксельные заголовки. Таблицы триггеров и фейдеров берутся из кода (smena/triggers_table.py) —
-описания совпадают с подсказками программы. Запуск: .venv-smena\\Scripts\\python.exe tools\\docs\\make_manual.py"""
+жёлтое «око», пиксельные заголовки. Таблицы ручек берутся из кода (smena/triggers_table.py) — названия, диапазоны
+и подсказки совпадают с программой; к каждой ручке — что реально видно на картинке (SEEN ниже).
+0.3.1: полностью переписано — все ручки и фейдеры, системные требования, мост к Claude, два патча для новичков
+со схемами (tools/docs/novice_patches.py — те же патчи лежат заводскими пресетами).
+
+Запуск: .venv-smena\\Scripts\\python.exe tools\\docs\\make_manual.py [--standalone ФАЙЛ]
+  --standalone — ещё и один самодостаточный файл (шрифты и картинки внутри) — отправить, открыть где угодно."""
+import base64
 import html
-import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from smena import VERSION                                          # noqa: E402
-from smena.triggers_table import DETAILS, GLOBALS, SCENE_BY_KEY, TRIGGERS, BANK_SKIP   # noqa: E402
+sys.path.insert(0, str(ROOT / "tools" / "docs"))
+from smena import VERSION                                                     # noqa: E402
+from smena.scene.fxin import CURVE_TIPS, CURVES                               # noqa: E402
+from smena.triggers_table import (BANK_SKIP, DETAILS, EFFECTS, GLOBAL_BY_KEY, GLOBALS, HEAR, SCENE_BY_KEY,  # noqa: E402
+                                  SOUND, TRANSITION_TIPS, TRANSITIONS, TRIGGERS, TUNE, WAVE_TIPS, WAVES)
+from novice_patches import PATCHES                                            # noqa: E402
 
 OUT = ROOT / "docs" / "manual" / "smena_manual.html"
-FONTS = "../../smena/ui/theme/smena_pipboy/fonts"
+FONTS = ROOT / "smena" / "ui" / "theme" / "smena_pipboy" / "fonts"
+WIRE = ["#d5e22b", "#f1d81f", "#efeedd", "#3dff7a"]
 e = html.escape
 
+# ------------------------------------------------------------------ что видно на картинке
+# Подсказка программы говорит, ЧТО ручка делает; здесь — как это ВЫГЛЯДИТ при малых и больших значениях.
+SEEN = {
+    # образ
+    "orig": "100 — неподвижное исходное фото, как слайд-шоу. 70 — элементы едва шевелятся, снимок узнаётся. "
+            "50 — обычный режим. 20 и ниже — снимок почти не узнать: все куски в движении, фон проступает пятнами.",
+    "orig.hold": "0.1–0.3 с — как щелчок затвора; 1–3 с — заметная пауза «стоп-кадр» перед сменой фото; "
+                 "до 8 с — долгий показ целого снимка. Работает, только если ВСПЫШКА больше 0.",
+    "orig.flash": "0 — вспышек нет. 30 — примерно каждое третье фото заканчивается белой вспышкой, и на миг "
+                  "видно целое исходное фото. 100 — каждое фото.",
+    "strength": "0 — фото из папки просто сменяют друг друга (работают только переходы). 50 — элементы "
+                "полупрозрачные (ПРОЗР. ВКЛ) или их вдвое меньше (ПРОЗР. ВЫКЛ). 100 — полный SMENA.",
+    "gran": "4–8 — двигаются только самые крупные куски, кадр спокойный и читаемый. 16 — середина. "
+            "32 — фото рассыпается целиком. 0 — элементов нет, только фон и переходы.",
+    "bright": "100 — как есть. 60–80 — темнее (тёмный зал, слабый проектор слепит). 120–200 — пересвет: светлые "
+              "места выгорают в белое, картинка «плакатная».",
+    # смена кадров
+    "tr.kind": "РЕЗ — новое фото сразу, на доле. ЭЛЕМ. — классика SMENA: куски старого фото уезжают, нового — "
+               "въезжают. НАПЛЫВ — растворение. ШТОРКА — новое фото проезжает слева направо. МЕРЦ — фото "
+               "перемигиваются. ЧЁРН — уход в чёрное и проявление.",
+    "T": "4 — фото меняется раз в 4 такта (быстро, для клуба). 16 — раз в 16 тактов (≈ 30 с при 128 BPM). "
+         "32 — долгие сцены. Это та же ручка, что ПЕРИОД в правом банке.",
+    "tr.dur": "0–1 доля — переход почти мгновенный. 4 — около секунды. 8–16 — долгое растворение, два фото "
+              "заметно живут вместе. Для ЭЛЕМ. и РЕЗ почти не важна.",
+    "tr.curve": "0 — переход идёт ровно, с постоянной скоростью. 100 — мягкая S: медленно начинается, быстро "
+                "проходит середину, мягко приходит.",
+    "tr.quant": "доля — смена на ближайшую долю (резко, сразу после нажатия ▶). такт — на первую долю такта "
+                "(музыкально). 4 такта — только на начало фразы (самое «по-диджейски»).",
+    "tr.rand": "0 — все переходы одного ВИДА. 50 — половина случайных. 100 — каждый переход другой.",
+    "tr.order": "папка — по номерам в именах файлов. случ. — вразброс (без повторов подряд). т/о — до конца и "
+                "обратно, маятником.",
+    # верхнее фото
+    "ov.hold": "0 — логотип висит, пока включён. 8 — появляется на 8 секунд и уходит.",
+    "ov.fade": "0 — появляется сразу. 1 — мягко за секунду. 5 — медленно проявляется.",
+    "ov.size": "10 — маленький знак в центре. 50 — половина кадра. 100 — во весь кадр.",
+    "ov.alpha": "100 — логотип целиком. 20–30 — водяной знак: едва заметен поверх картинки.",
+    # отсек управления
+    "P": "0.1 — прошлое фото исчезает почти сразу. 0.3 — первые 30 % цикла его куски уезжают по одному. "
+         "0.6 — старое и новое долго перемешаны.",
+    "S": "0 — следующее фото начинает въезжать сразу. 4 — четыре такта текущее фото одно. 8 — долгая "
+         "пауза без въездов: успевают разглядеть кадр.",
+    "entry": "1 доля — куски влетают. 4 — въезжают за такт. 8 — медленно вплывают.",
+    "flicker_in": "0 — все куски въезжают движением. 15 — изредка кусок появляется мерцанием на месте. "
+                  "100 — все появления мерцанием, без движения.",
+    "geom": "0 — куски вырезаны по силуэтам предметов. 50 — края оплывают, углы скругляются, как воск. "
+            "100 — почти круги и эллипсы, картинка внутри та же.",
+    "pwm": "При обрывах звука (брейк, стоп-тайм). 0 — ничего. 50 — куски прошлого фото мигают в такт. "
+           "100 — на каждой доле пропадают целиком: стробоскоп из кусков.",
+    "strips": "0 — картинка внутри кусков неподвижна. 100 — содержимое скользит полосами, как ленты. "
+              "200 — вдвое быстрее, «течёт».",
+    "spread": "0 — все полосы одного куска едут вместе. 0.6 — одни почти стоят, другие летят: кусок "
+              "разъезжается на волокна.",
+    "ks_max": "1 — темп движений всегда одинаковый. 21 — программа сама замедляет всё на плотной музыке "
+              "(много активных признаков) и ускоряет на простой. Середина 5–8 — замедление, но без «засыпания».",
+    # верх
+    "sync_ms": "Крутите, пока вспышки и встряски не совпадут с бочкой. + — картинка раньше звука (проектор или "
+               "Bluetooth запаздывают), − — позже.",
+    "fx": "0 — элементы стоят, триггеры не двигают их (но смены фото идут). 100 — как задумано. "
+          "200 — всё вдвое резче: встряски, повороты, вращения.",
+    "fxin": "Не уровень эффектов, а их «вход»: после смены фото (КАДР) или после ▶ (СТАРТ) движения и эффекты "
+            "нарастают от нуля до этого уровня по кривой. 100 — до полной силы, 50 — до половины.",
+}
 
-def rows(items):
-    return "\n".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in items)
+# триггер: что видно на картинке, если поднять СИЛУ (коротко, к таблице банка)
+TRIG_SEEN = {
+    1: "каждые несколько тактов после тихого места половина кусков разом становится кусками следующего фото",
+    2: "на басу нижние куски неспешно едут влево-вправо",
+    3: "чем «ярче» звук (хэты, вокал), тем сильнее наклонены верхние куски",
+    4: "резкие встряски кусков на акцентах (бочка, клэп)",
+    5: "на широком стерео верхние куски плывут в стороны",
+    6: "ударная музыка — движения ступеньками; мелодичная — плавно",
+    7: "главный кусок кадра мигает на чистых тональных звуках",
+    8: "на шумных звуках содержимое нижних кусков мелко дрожит",
+    9: "на суббасе нижние куски медленно сменяются кусками следующего фото",
+    10: "на верхах (хэты, шейкеры) картинка внутри кусков течёт вверх-вниз",
+    11: "на нижней середине содержимое центра кадра течёт в стороны",
+    12: "на смене аккорда несколько кусков приближаются или отдаляются",
+    13: "дробь хэтов меняет рисунок полос и трясёт верхние куски",
+    14: "чёткий ровный бит — содержимое нижних быстро сменяется",
+    15: "провал громкости — куски начинают вращаться, прошлое фото мигает (ПРОВАЛ)",
+    16: "середина спектра (вокал, синты) — картинка внутри кусков пульсирует и крутится",
+    17: "пульсирующая громкость — всё содержимое движется быстрее",
+    18: "круглые куски вращаются, на частых атаках — разгоняются",
+    19: "громкий участок — верхние куски быстро сменяются кусками следующего фото",
+    20: "качающийся бас — куски по кругу сменяются по часовой, со свингом",
+}
 
 
-def fader(key):
-    g = SCENE_BY_KEY[key]
-    return f"<b>{e(g.label)}</b>", e(g.hint)
+def rng(g):
+    u = f" {g.unit}" if g.unit else ""
+    return f"{g.lo:g}–{g.hi:g}{u}<br><i>по умолч. {g.default:g}</i>"
 
 
-trig_rows = rows([(f"<span class=n>{t.n:02d}</span>", f"<b>{e(t.short)}</b><br><i>{e(t.kind)}</i>", e(t.name),
-                   e(DETAILS[t.n])) for t in TRIGGERS])
-glob_rows = rows([(f"<b>{e(g.label)}</b>", e(g.hint)) for g in GLOBALS if g.key not in BANK_SKIP])
-img_rows = rows([fader(k) for k in ("orig", "orig.hold", "orig.flash", "strength", "gran", "bright")])
-tr_rows = rows([fader(k) for k in ("tr.kind", "T", "tr.dur", "tr.curve", "tr.quant", "tr.rand", "tr.order")])
-ov_rows = rows([fader(k) for k in ("ov.hold", "ov.fade", "ov.size")])
-NAMES = {k: SCENE_BY_KEY[k].label for k in SCENE_BY_KEY}
+def ctl_rows(keys, src=None):
+    out = []
+    for k in keys:
+        g = (src or {}).get(k) or SCENE_BY_KEY.get(k) or GLOBAL_BY_KEY[k]
+        out.append(f"<tr><td><b>{e(g.label)}</b></td><td class=r>{rng(g)}</td><td>{e(g.hint)}</td>"
+                   f"<td>{e(SEEN.get(k, ''))}</td></tr>")
+    return "\n".join(out)
 
 
-def wires(name):
-    d = json.loads((ROOT / "data" / "presets" / f"{name}.json").read_text(encoding="utf-8"))
-    return ", ".join(f"LFO {i} → {NAMES.get(k, k)}" for i, k in d["lfo.wires"])
+HEAD = "<tr><th>ручка</th><th>диапазон</th><th>что делает</th><th>что видно на картинке</th></tr>"
 
 
-PAGE = f"""<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SMENA — руководство смены</title>
-<style>
-@font-face {{ font-family: VT323; src: url("{FONTS}/VT323-Regular.ttf"); }}
-@font-face {{ font-family: "PT Mono"; src: url("{FONTS}/PTMono-Regular.ttf"); }}
-@font-face {{ font-family: "PT Sans Narrow"; src: url("{FONTS}/PT_Sans-Narrow-Web-Regular.ttf"); }}
-@font-face {{ font-family: "PT Sans Narrow"; font-weight: 700; src: url("{FONTS}/PT_Sans-Narrow-Web-Bold.ttf"); }}
-:root {{ --teal:#5f9a93; --teal-d:#3d6f6a; --rust:#9a4f22; --rust-d:#5a2a10; --yel:#f2e21c; --yel-d:#b9a510;
-        --ink:#ecebdf; --dim:#a7a690; --bg:#0d0c09; --panel:#16150f; }}
-* {{ box-sizing: border-box; }}
-body {{ margin:0; color:var(--ink); font:16px/1.55 "PT Sans Narrow", sans-serif;
-        background:#0a0907 url("tin.png"); background-size:520px; }}
-.wrap {{ max-width: 980px; margin: 0 auto; padding: 28px 16px 60px; }}
-header {{ text-align:center; padding: 26px 18px 18px; background: rgba(8,8,6,.86);
-          border: 3px solid var(--teal-d); outline: 3px solid #000; box-shadow: 0 0 0 6px var(--rust-d), 0 10px 30px #000; }}
-header img {{ width: 220px; image-rendering: pixelated; filter: drop-shadow(0 0 14px rgba(242,226,28,.35)); }}
-h1 {{ font: 54px/1 VT323, monospace; letter-spacing: 6px; margin: 10px 0 0; color: var(--yel);
-      text-shadow: 3px 3px 0 #000, 0 0 18px rgba(242,226,28,.35); }}
-.sub {{ color: var(--dim); letter-spacing: 3px; font-weight:700; }}
-.hazard {{ height: 10px; margin: 16px -18px 0; background: repeating-linear-gradient(135deg, var(--yel) 0 12px, #111 12px 24px); }}
-section {{ margin-top: 26px; background: rgba(14,13,10,.93); border: 3px solid var(--teal-d); outline: 3px solid #000;
-           box-shadow: 0 0 0 5px var(--rust-d); padding: 18px 22px; position: relative; }}
-section::before, section::after {{ content:""; position:absolute; top:8px; width:10px; height:10px; border-radius:50%;
-           background: radial-gradient(circle at 35% 35%, #c9c4b0, #3b3a30); box-shadow: 0 0 0 1px #000; }}
-section::before {{ left: 8px; }} section::after {{ right: 8px; }}
-h2 {{ font: 34px/1.1 VT323, monospace; color: var(--yel); letter-spacing: 3px; margin: 2px 0 12px;
-      border-bottom: 2px dashed var(--yel-d); padding-bottom: 6px; }}
-h2 .eye {{ color: var(--teal); }}
-h3 {{ font: 24px/1.1 VT323, monospace; color: #9fd3c9; letter-spacing: 2px; margin: 18px 0 6px; }}
-b {{ color: var(--yel); }} i {{ color: var(--dim); }}
-table {{ width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 15px; }}
-td, th {{ border: 1px solid #2b3a35; padding: 6px 8px; vertical-align: top; }}
-th {{ background: var(--teal-d); color: #071210; text-align: left; font-weight: 700; letter-spacing: 1px; }}
-tr:nth-child(even) td {{ background: rgba(95,154,147,.06); }}
-.n {{ font: 22px VT323, monospace; color: var(--yel); }}
-.note {{ border-left: 4px solid var(--yel); padding: 8px 12px; background: rgba(242,226,28,.06); margin: 10px 0; }}
-.warn {{ border-left: 4px solid #c4221a; background: rgba(196,34,26,.08); padding: 8px 12px; }}
-code, kbd {{ font-family: "PT Mono", monospace; background: #000; color: #3dff7a; padding: 0 5px; border: 1px solid #1e8a44; }}
-.cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }}
-.card {{ border: 2px solid var(--teal-d); background: rgba(0,0,0,.35); padding: 10px 12px; }}
-.card h3 {{ margin-top: 0; }}
-ul {{ margin: 6px 0; padding-left: 20px; }}
-footer {{ text-align:center; color: var(--dim); margin-top: 26px; font-size: 13px; }}
-</style></head><body><div class="wrap">
+def table(keys):
+    return f"<table class=ctl>{HEAD}\n{ctl_rows(keys)}</table>"
 
+
+trig_rows = "\n".join(
+    f"<tr><td><span class=n>{t.n:02d}</span></td><td><b>{e(t.short)}</b><br><i>{e(t.kind)}</i></td>"
+    f"<td>{e(SOUND[t.n])}<br><i>{e(HEAR[t.n])}</i></td><td>{e(DETAILS[t.n])}</td><td>{e(TRIG_SEEN[t.n])}</td>"
+    f"<td>{e(TUNE[t.n])}</td></tr>" for t in TRIGGERS)
+
+eff_rows = "\n".join(
+    f"<tr><td><b>{e(x.name)}</b></td><td>{e(x.hint)}</td><td><i>{e(x.roots)}</i></td><td>{e(x.music)}</td></tr>"
+    for x in EFFECTS)
+
+curve_rows = "\n".join(f"<tr><td><b>{e(c)}</b></td><td>{e(t)}</td></tr>" for c, t in zip(CURVES, CURVE_TIPS))
+wave_rows = ", ".join(f"<b>{e(w)}</b> {e(t)}" for w, t in zip(WAVES, WAVE_TIPS))
+kind_rows = "\n".join(f"<tr><td><b>{i} · {e(n)}</b></td><td>{e(t)}</td></tr>"
+                      for i, (n, t) in enumerate(zip(TRANSITIONS, TRANSITION_TIPS)))
+bank_keys = [g.key for g in GLOBALS if g.key not in BANK_SKIP]
+
+
+# ------------------------------------------------------------------ схемы патчей (SVG)
+def patch_svg(p):
+    """Схема: слева LFO (форма, скорость, глубина), справа — гнёзда, куда идут провода."""
+    rows = p["lfo"]
+    h = 40 + 92 * len(rows)
+    out = [f'<svg viewBox="0 0 860 {h}" class=patch role="img" aria-label="схема патча {e(p["title"])}">',
+           '<defs><filter id="sh"><feDropShadow dx="2" dy="3" stdDeviation="2" flood-color="#000"/></filter></defs>',
+           f'<text x="20" y="24" class=cap>ВКЛАДКА ФЕЙДЕРЫ · LFO</text>'
+           f'<text x="520" y="24" class=cap>КУДА ВОТКНУТЬ ПРОВОД</text>']
+    for r, (i, wave, rate, cyc, depth, key, label, where) in enumerate(rows):
+        y = 40 + 92 * r
+        col = WIRE[(i - 1) % 4]
+        out.append(f'<g filter="url(#sh)"><rect x="20" y="{y}" width="300" height="74" rx="4" class=box/>'
+                   f'<rect x="520" y="{y}" width="320" height="74" rx="4" class=box/></g>')
+        out.append(f'<text x="34" y="{y + 26}" class=lfo fill="{col}">LFO {i}</text>'
+                   f'<text x="110" y="{y + 26}" class=wave>{e(WAVES[wave])} {e(WAVE_TIPS[wave].split(" — ")[-1] if wave == 4 else WAVE_TIPS[wave])}</text>'
+                   f'<text x="34" y="{y + 50}" class=t>СКОРОСТЬ ≈ {rate} → «{e(cyc)}» · режим BPM</text>'
+                   f'<text x="34" y="{y + 66}" class=t>ГЛУБИНА {depth} %</text>')
+        out.append(f'<circle cx="300" cy="{y + 20}" r="8" class=jack stroke="{col}"/>'
+                   f'<circle cx="300" cy="{y + 20}" r="3" fill="{col}"/>'
+                   f'<text x="262" y="{y + 24}" class=t>ВЫХ</text>')
+        out.append(f'<circle cx="540" cy="{y + 37}" r="8" class=jack stroke="{col}"/>'
+                   f'<circle cx="540" cy="{y + 37}" r="3" fill="{col}"/>'
+                   f'<text x="560" y="{y + 32}" class=dst>{e(label)}</text>'
+                   f'<text x="560" y="{y + 54}" class=t>{e(where)}</text>')
+        out.append(f'<path d="M300 {y + 20} C 400 {y + 70}, 440 {y + 80}, 540 {y + 37}" stroke="#000" '
+                   f'stroke-width="7" fill="none" opacity=".55" stroke-linecap="round"/>'
+                   f'<path d="M300 {y + 20} C 400 {y + 70}, 440 {y + 80}, 540 {y + 37}" stroke="{col}" '
+                   f'stroke-width="3.5" fill="none" stroke-linecap="round"/>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def patch_card(n, p):
+    sets = "".join(f"<tr><td>{e(a)}</td><td><b>{e(b)}</b></td></tr>" for a, b in p["set"])
+    return f"""
+<div class=patchcard>
+<h3>Патч {n} · «{e(p['title'])}»</h3>
+<p><i>Музыка:</i> {e(p['music'])}</p>
+<p>{e(p['idea'])}</p>
+{patch_svg(p)}
+<div class=two>
+<div><h4>Ручки (остальное — по умолчанию)</h4><table class=mini>{sets}</table></div>
+<div><h4>Как собрать руками</h4><ol>
+<li>ПРЕСЕТЫ → <b>ПО УМОЛЧАНИЮ</b> (чистый лист).</li>
+<li>Выставить ручки из таблицы слева; эффекты — на вкладке ЭФФЕКТЫ кнопкой <b>ВЫКЛ → ВКЛ</b> и фейдером СИЛА.</li>
+<li>Вкладка ФЕЙДЕРЫ, блоки LFO: форма — кнопкой волны, СКОРОСТЬ — пока под ручкой не появится нужный цикл,
+кнопка <b>BPM</b> включена, ГЛУБИНА.</li>
+<li>Тянуть мышью провод от гнезда <b>ВЫХ</b> LFO к гнезду под нужным фейдером (схема выше). Наведите на провод —
+подсказка скажет, куда он идёт.</li>
+<li>Понравилось — <b>СОХР. КАК…</b> со своим именем.</li>
+</ol>
+<p class=note>Готовый вариант — заводской пресет <b>{e(p['name'])}</b> (ПРЕСЕТЫ, двойной клик).</p></div>
+</div>
+</div>"""
+
+
+# ------------------------------------------------------------------ схема цикла
+CYCLE_SVG = """<svg viewBox="0 0 860 170" class=patch role="img" aria-label="цикл смены фото">
+<text x="20" y="22" class=cap>ОДИН ПЕРИОД T (например, 16 тактов) — ОДНО ФОТО</text>
+<rect x="20" y="40" width="250" height="44" class=past /><text x="34" y="67" class=t>PAST — куски прошлого уезжают</text>
+<rect x="270" y="40" width="200" height="44" class=master /><text x="284" y="67" class=t>MASTER — фото одно</text>
+<rect x="470" y="40" width="370" height="44" class=future /><text x="484" y="67" class=t>въезжают куски FUTURE (следующего)</text>
+<line x1="20" y1="100" x2="840" y2="100" stroke="#a7a690" stroke-dasharray="3 5"/>
+<text x="20" y="122" class=t>доля PAST (банк N)</text><text x="270" y="122" class=t>MASTER, тактов</text>
+<text x="470" y="122" class=t>ВЪЕЗД, МЕРЦ — как въезжают</text>
+<text x="20" y="152" class=t>Поверх всего этого 20 триггеров двигают, крутят, трясут и подменяют куски по звуку.</text>
+</svg>"""
+
+
+CSS = """
+@font-face { font-family: VT323; src: url("{F}/VT323-Regular.ttf"); }
+@font-face { font-family: "PT Mono"; src: url("{F}/PTMono-Regular.ttf"); }
+@font-face { font-family: "PT Sans Narrow"; src: url("{F}/PT_Sans-Narrow-Web-Regular.ttf"); }
+@font-face { font-family: "PT Sans Narrow"; font-weight: 700; src: url("{F}/PT_Sans-Narrow-Web-Bold.ttf"); }
+:root { --teal:#5f9a93; --teal-d:#3d6f6a; --rust:#9a4f22; --rust-d:#5a2a10; --yel:#f2e21c; --yel-d:#b9a510;
+        --ink:#ecebdf; --dim:#a7a690; --bg:#0d0c09; --panel:#16150f; }
+* { box-sizing: border-box; }
+body { margin:0; color:var(--ink); font:16px/1.55 "PT Sans Narrow", sans-serif;
+       background:#0a0907 url("{TIN}"); background-size:520px; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 28px 16px 60px; }
+header { text-align:center; padding: 26px 18px 18px; background: rgba(8,8,6,.86);
+         border: 3px solid var(--teal-d); outline: 3px solid #000; box-shadow: 0 0 0 6px var(--rust-d), 0 10px 30px #000; }
+header img { width: 200px; image-rendering: pixelated; filter: drop-shadow(0 0 14px rgba(242,226,28,.35)); }
+h1 { font: 54px/1 VT323, monospace; letter-spacing: 6px; margin: 10px 0 0; color: var(--yel);
+     text-shadow: 3px 3px 0 #000, 0 0 18px rgba(242,226,28,.35); }
+.sub { color: var(--dim); letter-spacing: 3px; font-weight:700; }
+.hazard { height: 10px; margin: 16px -18px 0; background: repeating-linear-gradient(135deg, var(--yel) 0 12px, #111 12px 24px); }
+nav { margin-top: 18px; background: rgba(8,8,6,.9); border: 2px solid var(--teal-d); padding: 10px 16px; columns: 3 220px; }
+nav a { color: #9fd3c9; text-decoration: none; display: block; font-weight: 700; }
+nav a:hover { color: var(--yel); }
+section { margin-top: 26px; background: rgba(14,13,10,.94); border: 3px solid var(--teal-d); outline: 3px solid #000;
+          box-shadow: 0 0 0 5px var(--rust-d); padding: 18px 22px; position: relative; }
+section::before, section::after { content:""; position:absolute; top:8px; width:10px; height:10px; border-radius:50%;
+          background: radial-gradient(circle at 35% 35%, #c9c4b0, #3b3a30); box-shadow: 0 0 0 1px #000; }
+section::before { left: 8px; } section::after { right: 8px; }
+h2 { font: 34px/1.1 VT323, monospace; color: var(--yel); letter-spacing: 3px; margin: 2px 0 12px;
+     border-bottom: 2px dashed var(--yel-d); padding-bottom: 6px; }
+h2 .eye { color: var(--teal); }
+h3 { font: 25px/1.1 VT323, monospace; color: #9fd3c9; letter-spacing: 2px; margin: 20px 0 6px; }
+h4 { margin: 10px 0 4px; color: var(--yel); letter-spacing: 1px; }
+b { color: var(--yel); } i { color: var(--dim); }
+table { width: 100%; border-collapse: collapse; margin: 8px 0 4px; font-size: 15px; }
+td, th { border: 1px solid #2b3a35; padding: 6px 8px; vertical-align: top; }
+th { background: var(--teal-d); color: #071210; text-align: left; font-weight: 700; letter-spacing: 1px; }
+tr:nth-child(even) td { background: rgba(95,154,147,.06); }
+table.ctl td:first-child { width: 15%; } table.ctl td.r { width: 12%; white-space: nowrap; }
+table.mini { font-size: 14px; } table.mini td:first-child { width: 48%; }
+.n { font: 22px VT323, monospace; color: var(--yel); }
+.note { border-left: 4px solid var(--yel); padding: 8px 12px; background: rgba(242,226,28,.06); margin: 10px 0; }
+.warn { border-left: 4px solid #c4221a; background: rgba(196,34,26,.08); padding: 8px 12px; margin: 10px 0; }
+code, kbd { font-family: "PT Mono", monospace; background: #000; color: #3dff7a; padding: 0 5px; border: 1px solid #1e8a44;
+            font-size: 14px; word-break: break-all; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.card { border: 2px solid var(--teal-d); background: rgba(0,0,0,.35); padding: 10px 12px; }
+.card h3 { margin-top: 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+.patchcard { border: 2px solid var(--yel-d); background: rgba(0,0,0,.35); padding: 6px 16px 12px; margin: 14px 0; }
+svg.patch { width: 100%; height: auto; display: block; margin: 8px 0; }
+svg .box { fill: #0b0b08; stroke: #3d6f6a; stroke-width: 2; }
+svg .jack { fill: #000; stroke-width: 2.5; }
+svg .cap { font: 15px "PT Sans Narrow", sans-serif; font-weight: 700; fill: #a7a690; letter-spacing: 2px; }
+svg .lfo { font: 26px VT323, monospace; letter-spacing: 2px; }
+svg .wave { font: 17px "PT Sans Narrow", sans-serif; fill: #ecebdf; }
+svg .t { font: 14px "PT Sans Narrow", sans-serif; fill: #c9c8b4; }
+svg .dst { font: 19px "PT Sans Narrow", sans-serif; font-weight: 700; fill: #f2e21c; }
+svg .past { fill: rgba(154,79,34,.55); stroke: #9a4f22; } svg .master { fill: rgba(242,226,28,.25); stroke: #b9a510; }
+svg .future { fill: rgba(95,154,147,.35); stroke: #5f9a93; }
+ul, ol { margin: 6px 0; padding-left: 22px; } li { margin: 2px 0; }
+footer { text-align:center; color: var(--dim); margin-top: 26px; font-size: 13px; }
+"""
+
+SECTIONS = [("start", "Быстрый старт"), ("req", "Системные требования"), ("how", "Как это устроено"),
+            ("top", "Верхняя полоса"), ("sound", "Вкладка ЗВУК"), ("photo", "Вкладка ФОТО и редактор"),
+            ("faders", "Вкладка ФЕЙДЕРЫ"), ("lfo", "LFO и провода"), ("fx", "Вкладка ЭФФЕКТЫ"),
+            ("trig", "Триггеры · левый банк"), ("bank", "Отсек управления · правый банк"),
+            ("novice", "Два патча для новичков"), ("out", "Вывод на проектор"), ("presets", "Пресеты"),
+            ("claude", "Мост к Claude"), ("log", "ЖУРНАЛ, советы, отмена"), ("keys", "Клавиши")]
+
+
+def body():
+    nav = "".join(f'<a href="#{a}">◉ {e(t)}</a>' for a, t in SECTIONS)
+    patches = "".join(patch_card(n, p) for n, p in enumerate(PATCHES, 1))
+    return f"""
 <header>
-  <img src="eye.png" alt="">
+  <img src="{{EYE}}" alt="">
   <h1>SMENA {VERSION}</h1>
   <div class="sub">ЛОМО · VJ &nbsp;·&nbsp; РУКОВОДСТВО СМЕНЫ &nbsp;·&nbsp; powered by Unknown_Tone</div>
   <div class="hazard"></div>
 </header>
+<nav>{nav}</nav>
 
-<section>
-<h2><span class="eye">◉</span> Как это устроено</h2>
-<p>SMENA слушает музыку и собирает картинку из <b>элементов фотографий</b>: каждое фото разрезано на куски
-(элементы) и чистый фон. Фото идут по кругу: <b>past</b> (уходящее), <b>master</b> (текущее), <b>future</b>
-(следующее). Элементы въезжают, уезжают, поворачиваются, скользят — и всё это по командам <b>триггеров</b>:
-20 датчиков, каждый слушает свой признак звука.</p>
-<p>Это руководство — не инструкция «как правильно». Ручек много специально: крутите, соединяйте, ломайте.
-Ничего не испортится — есть <b>СБРОС</b>, <b>RND</b> и три заводских пресета.</p>
+<section id="start">
+<h2><span class="eye">◉</span> Быстрый старт</h2>
+<ol>
+<li><b>Звук.</b> Наверху <b>ЗВУК · ИСТОЧНИК</b> — «по умолчанию: …» (всё, что играет компьютер). Включите музыку —
+на вкладке ЗВУК зашевелятся столбики, наверху появится темп BPM.</li>
+<li><b>Фото.</b> Вкладка <b>ФОТО</b> → папка фото и папка кеша (готовые элементы). Без своих фото — демо-набор
+подставляется сам.</li>
+<li><b>Пуск.</b> ▶ наверху (или <kbd>Пробел</kbd>). Фото начнут сменять друг друга под музыку.</li>
+<li><b>Характер.</b> ПРЕСЕТЫ → двойной клик: <b>slow</b> (мягко), <b>medium</b> (середина), <b>trance</b> (максимум),
+<b>старт-дыхание</b> и <b>старт-пульс</b> — патчи для новичков из этого руководства.</li>
+<li><b>Проектор.</b> Вкладка ВЫВОД → монитор → <b>ВЫВОД ▶</b> → <kbd>F</kbd> (полный экран).</li>
+<li><b>Крутить.</b> Наведите курсор на любую ручку — подсказка скажет, что она делает. Всё обратимо:
+<kbd>Ctrl+Z</kbd> — отмена, ПРЕСЕТЫ → ПО УМОЛЧАНИЮ — чистый лист.</li>
+</ol>
 <div class="warn"><b>Перед подключением:</b> громкость источника — в ноль; HDMI — при выключенном проекторе;
-аудио — только в свой вход карты; кабели не дёргать на громкости; не допускать CLIP; проектор выключать штатно,
-дождавшись охлаждения.</div>
+аудио — только в свой вход карты; кабели не дёргать на громкости; проектор выключать штатно, дождавшись
+охлаждения.</div>
 </section>
 
-<section>
-<h2><span class="eye">◉</span> Таблица триггеров</h2>
-<p>Вкладка <b>ТРИГГЕРЫ</b> и левый фейдербанк (крышка «СМЕНА», клавиша <kbd>B</kbd>). У каждого триггера:</p>
+<section id="req">
+<h2><span class="eye">◉</span> Системные требования</h2>
+<table><tr><th></th><th>минимум</th><th>рекомендуется</th></tr>
+<tr><td><b>Система</b></td><td>Windows 10 / 11, 64 бита</td><td>Windows 11, 64 бита</td></tr>
+<tr><td><b>Видеокарта</b></td><td>любая с OpenGL 3.3: встроенная Intel UHD / Iris, AMD Radeon Vega (с 2017 г.);
+рендер 1280×720, тяжёлые эффекты (ФИДБЕК, ПРОЕКЦИИ, СЛИТ-СКАН) — по одному</td>
+<td>дискретная NVIDIA GeForce GTX 1050 / RTX 3050 и выше, от 2 ГБ видеопамяти: 1920×1080, все эффекты вместе,
+запись REC без потери кадров. <i>Проверено: RTX 3050 Laptop 4 ГБ.</i></td></tr>
+<tr><td><b>Процессор</b></td><td>2 ядра x64, 2 ГГц</td><td>4 ядра и больше (анализ звука, звук «файла» и запись
+идут в своих потоках)</td></tr>
+<tr><td><b>Память</b></td><td>8 ГБ</td><td>16 ГБ</td></tr>
+<tr><td><b>Диск</b></td><td>≈ 400 МБ под программу + кеш фото (≈ 2–5 МБ на фото)</td><td>SSD</td></tr>
+<tr><td><b>Экран</b></td><td>от 1366×768 (интерфейс сам уменьшится при первом запуске)</td>
+<td>1920×1080 при масштабе Windows 100–125 % + второй выход (HDMI) на проектор</td></tr>
+<tr><td><b>Звук</b></td><td>любое устройство Windows (WASAPI): системный выход или вход карты</td>
+<td>звуковая карта с отдельным входом — для DJ-пульта, Traktor / Reaper на ASIO</td></tr>
+</table>
 <ul>
-  <li><b>ВКЛ</b> — включён или нет;</li>
-  <li><b>СИЛА</b> (фейдер) — насколько сильно он действует, 0–200 %;</li>
-  <li><b>ЧУВСТВ.</b> (ручка) — порог: больше — срабатывает чаще и от более тихого звука;</li>
-  <li><b>▶</b> — запустить действие вручную (у событийных триггеров);</li>
-  <li>лампа — вспышка при срабатывании, столбик — уровень признака прямо сейчас.</li>
+<li><b>Ноутбук с двумя видеокартами</b> (встроенная + NVIDIA): один раз запустите <code>NVIDIA.cmd</code> из папки
+SMENA — иначе Windows отдаст картинку встроенной. Проверка — вкладка ВЫВОД, строка <code>GL_RENDERER</code>
+(должно быть NVIDIA).</li>
+<li><b>Запись REC</b> на NVIDIA идёт кодером видеокарты (NVENC) и почти не нагружает процессор; без NVIDIA —
+кодером процессора (x264), на слабых машинах лучше писать в 1280×720.</li>
+<li><b>Подготовка новых фото</b> (нейросети SAM 2 и LaMa) в портативной сборке Windows не встроена: нужен
+отдельный Python с нейросетями (<code>.venv-prep</code>) и NVIDIA с 4 ГБ видеопамяти. Готовые кеши фото
+(папки <code>_smena_cache</code>) работают на любом компьютере.</li>
+<li>Интернет не нужен. Мост к Claude работает только на этом компьютере.</li>
 </ul>
-<p>Тип: <i>уровень</i> — действует непрерывно, пока признак есть; <i>импульс</i> — короткий удар на атаку;
-<i>событие</i> — редкая крупная перемена (смена части трека, смена гармонии).</p>
-<table><tr><th>№</th><th>триггер</th><th>признак звука</th><th>что делает со сценой</th></tr>
-{trig_rows}</table>
-<div class="note">Таблица (ВКЛ / СИЛА / ЧУВСТВ.) сохраняется <b>отдельно от пресетов</b> — файлом в кеше набора фото
-(<code>&lt;кеш&gt;\\triggers\\*.json</code>). Так у каждого набора фото своя «чувствительность», а пресет —
-свой «характер».</div>
-<h3>RND и СБРОС</h3>
-<p>На правом краю левого банка — <b>⚄ RND</b>: случайный набор ручек обоих банков, <b>каждый раз новый</b>
-(в разумных пределах — без полного хаоса). Нажимайте, пока не зацепит, потом <b>SAVE</b>.
-<b>↺ СБРОС</b> — все каналы и отсек управления по умолчанию. Передумали — <kbd>Ctrl+Z</kbd>.</p>
 </section>
 
-<section>
-<h2><span class="eye">◉</span> Верхняя панель</h2>
-<table><tr><th>что</th><th>зачем</th></tr>
+<section id="how">
+<h2><span class="eye">◉</span> Как это устроено</h2>
+<p>SMENA слушает музыку и собирает картинку из <b>элементов фотографий</b>: каждое фото заранее разрезано на
+куски (элементы) и чистый фон, дорисованный нейросетью. Фото идут по кругу, у каждого — свой период:</p>
+{CYCLE_SVG}
+<p>Поверх цикла работают <b>20 триггеров</b> — датчиков звука (бас, атаки, яркость, стерео, аккорды, паузы…).
+Каждый, когда слышит своё, делает со сценой своё: двигает, наклоняет, трясёт, вращает, подменяет куски.
+Отдельно — <b>эффекты</b> поверх всего кадра (вкладка ЭФФЕКТЫ) и <b>4 LFO</b> — генераторы, которые сами
+качают любые фейдеры по проводам.</p>
+<p>Ручек много специально: крутите, соединяйте, ломайте. Ничего не испортится — есть <kbd>Ctrl+Z</kbd>,
+<b>СБРОС</b>, <b>RND</b> и заводские пресеты.</p>
+</section>
+
+<section id="top">
+<h2><span class="eye">◉</span> Верхняя полоса</h2>
+<p>Самое нужное во время выступления. В узком окне (ноутбук, масштаб Windows 125–150 %) полоса становится
+двухрядной: ЗАДЕРЖКА / FX / ВХОД FX, а в самом узком и EQ / VOL переезжают во второй ряд. Источник и TAP / RESET
+в узком окне прячутся — они же есть на вкладке ЗВУК.</p>
+<table><tr><th>что</th><th>что делает</th><th>что видно / слышно</th></tr>
 <tr><td><b>ЗВУК · ИСТОЧНИК</b></td><td>что слушать: системный выход (loopback — всё, что играет компьютер) или вход
-звуковой карты. Traktor / Reaper на ASIO в loopback не видны — берите вход карты или виртуальный кабель.</td></tr>
-<tr><td><b>SUB · MID · HI</b></td><td>эквалайзер выхода (100 Гц · 1 кГц · 8 кГц, ±12 дБ) — для звука, который играет
-сама SMENA (режим «файл»), и для записи REC. На триггеры не влияет.</td></tr>
-<tr><td><b>VOL</b></td><td>громкость выхода. Лампочка: <b>красная</b> — 0 (звук выключен), <b>зелёная</b> — тем ярче,
-чем громче.</td></tr>
-<tr><td><b>ЗАДЕРЖКА</b></td><td>сдвиг визуала относительно звука, мс: крутите, пока вспышки не совпадут с бочкой.</td></tr>
-<tr><td><b>FX</b></td><td>общий множитель силы всех движений от триггеров.</td></tr>
-<tr><td><b>|◀◀ · ▶ · ▶▶|</b></td><td>к первому фото · пуск / стоп (<kbd>Пробел</kbd>) · следующее фото
-(<kbd>→</kbd>, на ближайшей сильной доле).</td></tr>
-<tr><td><b>◀ 003/054 ▶</b></td><td>счётчик кадров: номер фото / всего, стрелки — назад / вперёд.</td></tr>
-<tr><td><b>BPM · TAP · RESET</b></td><td>темп находится сам. Промахнулся — TAP (4+ удара, <kbd>T</kbd>),
-RESET — обратно в авто.</td></tr>
-<tr><td><b>HUD</b></td><td>служебные подписи поверх превью (на HDMI не идут), <kbd>H</kbd>.</td></tr>
-<tr><td><b>SAVE</b></td><td>сохранить всё в текущий пресет (подпись под кнопкой) + таблицу триггеров, <kbd>Ctrl+S</kbd>.</td></tr>
-<tr><td><b>REC</b></td><td>запись того, что идёт на HDMI, в mp4 со звуком (Видео\\SMENA). Лампа горит — пишет.</td></tr>
-<tr><td><b>▼ сверху над картинкой</b></td><td>шторка с правилами подключения и ссылкой на это руководство.</td></tr>
+звуковой карты.</td><td>Traktor / Reaper на ASIO в loopback не видны — берите вход карты или виртуальный кабель.</td></tr>
+<tr><td><b>SUB · MID · HI</b></td><td>эквалайзер выхода: 100 Гц · 1 кГц · 8 кГц, ±12 дБ.</td><td>Меняет только звук,
+который играет сама SMENA (режим «файл»), и звук записи REC. Триггеры слушают звук <i>до</i> эквалайзера —
+картинка от EQ не меняется. Громкие треки + подъём EQ могут перегрузить выход: поднимаете полосу — убавьте VOL.</td></tr>
+<tr><td><b>VOL</b></td><td>громкость выхода, 0–100 %.</td><td>Лампочка в ручке: <b>красная</b> — 0 (тишина),
+<b>зелёная</b> — тем ярче, чем громче.</td></tr>
+<tr><td><b>ЗАДЕРЖКА</b></td><td>{e(GLOBAL_BY_KEY['sync_ms'].hint)}, −200…+200 мс.</td><td>{e(SEEN['sync_ms'])}</td></tr>
+<tr><td><b>FX</b></td><td>{e(GLOBAL_BY_KEY['fx'].hint)}, 0–200 %.</td><td>{e(SEEN['fx'])}</td></tr>
+<tr><td><b>ВХОД FX</b></td><td>фейдер 0–100 % + экран кривой + переключатель <b>КАДР / СТАРТ</b> + гнездо LFO.
+КАДР — на каждой смене фото эффекты начинаются с нуля и входят за ДЛИТ. долей (вкладка ФЕЙДЕРЫ); СТАРТ — один раз
+после ▶, за ДЛИТ. тактов.</td><td>{e(SEEN['fxin'])} Клик по экрану — следующая форма кривой, правый клик —
+предыдущая.</td></tr>
+<tr><td><b>◀◀ набор · |◀◀ · ▶ · ■ · ▶▶| · набор ▶▶</b></td><td>прошлый знакомый набор фото · к первому фото
+(<kbd>Home</kbd>) · пуск · стоп (<kbd>Пробел</kbd>) · следующее фото (<kbd>→</kbd>) · следующий набор.</td>
+<td>Набор и фото меняются не сразу, а на ближайшей смене фото / сильной доле — без рывка. Нажали ▶▶| второй раз
+или при стопе — сразу.</td></tr>
+<tr><td><b>◀ 003/054 ▶</b></td><td>счётчик: номер фото / всего; стрелки — назад / вперёд.</td><td>После
+нажатия ▶ счётчик сразу показывает фото, которое придёт.</td></tr>
+<tr><td><b>BPM · TAP · RESET</b></td><td>темп находится сам по звуку. Промахнулся — TAP (4+ удара, <kbd>T</kbd>),
+RESET — обратно в авто. Полоски под числом — доли такта.</td><td>От темпа зависят все «такты» и «доли»:
+ПЕРИОД, LFO в режиме BPM, переходы.</td></tr>
+<tr><td><b>HUD</b></td><td>служебные подписи поверх превью (<kbd>H</kbd>).</td><td>На проектор и в запись не идут.</td></tr>
+<tr><td><b>SAVE</b></td><td>всё в текущий пресет (подпись под кнопкой): фейдеры, ручки, LFO, провода, эффекты,
+EQ / VOL, темп, фейдеры 20 триггеров + таблицу триггеров набора (<kbd>Ctrl+S</kbd>).</td><td>Пресет не выбран —
+спросит имя.</td></tr>
+<tr><td><b>REC</b></td><td>запись того, что идёт на проектор, в mp4 со звуком (папка Видео\\SMENA).</td>
+<td>Лампа горит — пишет. Подсказка на кнопке — куда.</td></tr>
+<tr><td><b>▼ над картинкой</b></td><td>шторка: правила подключения и ссылка на это руководство.</td><td></td></tr>
 </table>
 <h3>Верхнее фото</h3>
-<p>Колонка слева от картинки: <b>ВКЛ</b> и <b>ФАЙЛ…</b> — картинка поверх показа (логотип, надпись — лучше PNG
-с прозрачностью).</p>
-<table>{ov_rows}</table>
+<p>Колонка слева от картинки: <b>ВКЛ</b> и <b>ФАЙЛ…</b> — картинка поверх показа (логотип, надпись; лучше PNG
+с прозрачностью). Четыре ручки — с гнёздами для LFO:</p>
+{table(["ov.hold", "ov.fade", "ov.size", "ov.alpha"])}
 </section>
 
-<section>
+<section id="sound">
+<h2><span class="eye">◉</span> Вкладка ЗВУК</h2>
+<ul>
+<li><b>ИСТОЧНИК</b> и <b>Обновить</b> — устройство (если подключили карту или наушники — Обновить).</li>
+<li><b>ФАЙЛ… ▶</b> — тестовый режим: SMENA сама играет аудиофайл (mp3, flac, wav…) и слушает его. Звук идёт через
+EQ и VOL. ▶ ещё раз — стоп, снова слушается устройство. Удобно настраиваться без пульта.</li>
+<li><b>Столбики SUB · BASS · LMID · MID · HMID · HIGH · RMS</b> — громкость полос прямо сейчас. Пустые столбики
+при играющей музыке — не то устройство.</li>
+<li><b>Темп:</b> <b>АВТО</b> — по звуку; <b>TAP</b> — настучать; <b>×2 / ÷2</b> — если темп нашёлся вдвое
+больше / меньше; <b>СИЛЬНАЯ</b> — нажать на первую долю такта (выровнять «раз»); <b>ручной BPM</b> + Задать —
+точное число (сохраняется в пресет); <b>сдвиг, мс</b> — то же, что ЗАДЕРЖКА наверху.</li>
+<li><b>Эквалайзер · выход</b> — график полос (те же SUB / MID / HI, что наверху), <b>EQ 0 дБ</b> — всё в ноль,
+<b>БЕЗЗВУЧНО</b> (<kbd>M</kbd>) — выключить звук на выходе; анализ продолжает слушать.</li>
+</ul>
+</section>
+
+<section id="photo">
+<h2><span class="eye">◉</span> Вкладка ФОТО и редактор элементов</h2>
+<ul>
+<li><b>Папка фото</b> и <b>папка кеша</b> (<code>_smena_cache</code>: элементы, фоны, таблицы триггеров).
+Порядок показа — по номерам в именах файлов (ПОРЯДОК на вкладке ФЕЙДЕРЫ — случайно / туда-обратно).</li>
+<li><b>◀◀ / ▶▶ наборы</b> (наверху) — знакомые папки с кешем: SMENA запоминает каждую открытую и находит соседние.</li>
+<li><b>Подготовить фото</b> — для фото без кеша: SAM 2 находит предметы → отбор выбирает элементы → LaMa дорисовывает
+фон (≈ 20 с на фото, нужна NVIDIA). Готовые фото пропускаются. <b>Стоп</b> — остановить, готовое останется.</li>
+</ul>
+<h3>Редактор элементов</h3>
+<ul>
+<li><b>✦ SAM</b>: клик по элементу — убрать; по серому контуру — сделать элементом; в пустое место — нейросеть сама
+найдёт предмет. <kbd>Shift</kbd>+клик — добавить точку, <kbd>Alt</kbd>+клик — исключить.</li>
+<li><b>✎ РУКА</b> — обвести; <b>⬠ ТОЧКИ</b> — многоугольник; <b>⌫ ЛАСТИК</b> — срезать лишнее; <b>фигуры</b>
+▭ ◯ △ ▬ ▮ ◔.</li>
+<li><b>⟲ ⟳ ⇋ ⊾</b> — повернуть, отразить, выровнять горизонт (оригинал сохраняется в «_SMENA_оригиналы»).</li>
+<li>Свойства элемента: <b>верх / низ</b> (<kbd>H</kbd>) — какие триггеры на него действуют; <b>маска / прям.</b>
+(<kbd>R</kbd>); <b>ось X / Y</b> (<kbd>X</kbd>) — куда скользит содержимое. <b>Объединить</b> (<kbd>G</kbd>),
+<b>Убрать</b> (<kbd>Del</kbd>), <kbd>Ctrl+Z</kbd>.</li>
+<li><b>Сохранить 1 фото (LaMa) · B</b> — пересобрать элементы и фон; <b>Сохранить все изменённые</b>.
+<b>Проверено и дальше</b> (<kbd>Пробел</kbd>) — фото размечено, решения запоминаются.</li>
+</ul>
+<h3>Версия ИИ и обучение</h3>
+<p><b>Обучить модель</b> — программа учится на ваших отметках, какие куски вы берёте. С 0.3.1 обучаются две модели
+(регрессия и бустинг деревьев — он понимает сочетания: «узкий, длинный и не у края»), остаётся лучшая; обучение
+идёт в фоне. <b>Версия ИИ · M</b> — модель сама отмечает куски на фото (поправить и Space). Галочка
+«версия ИИ — при Подготовить фото» — новые наборы режутся «под вас».</p>
+<p><b>ОТБОР: строже ↔ щедрее</b> — сколько кусков берёт модель. Влево — меньше элементов, почти без лишнего;
+вправо — почти всё нужное, но и лишнее (снимать руками). Под ручкой — что будет по проверке на ваших отметках,
+например «найдёт ≈ 88 % нужного, лишнего ≈ 26 %».</p>
+</section>
+
+<section id="faders">
 <h2><span class="eye">◉</span> Вкладка ФЕЙДЕРЫ</h2>
+<p>Под каждым фейдером — <b>гнездо</b> для провода LFO. Оранжевая черта на фейдере — где он сейчас с учётом LFO.</p>
 <h3>Образ</h3>
-<p><b>РЕЗКО / ПЛАВНО</b> — новые положения сразу или со следующего фото, мягко.
-<b>ПРОЗР. ВКЛ / ВЫКЛ</b> — при малой силе элементы полупрозрачные или всегда целиком (тогда меньше силы —
+<p><b>РЕЗКО / ПЛАВНО</b> — новые положения фейдеров ОБРАЗА сразу или со следующего фото, мягко (≈ 2 доли).
+<b>ПРОЗР. ВКЛ / ВЫКЛ</b> — при СИЛЕ ЭФФ. меньше 100 элементы полупрозрачные или всегда целиком (тогда меньше силы —
 меньше элементов в игре).</p>
-<table>{img_rows}</table>
+{table(["orig", "orig.hold", "orig.flash", "strength", "gran", "bright"])}
 <h3>Смена кадров · морфинг</h3>
-<p><b>ON / OFF</b> — OFF возвращает смену кадров первых версий (элементы, на такт, по папке).
-Кнопки РЕЗ · ЭЛЕМ. · НАПЛЫВ · ШТОРКА · МЕРЦ · ЧЁРН ставят фейдер ВИД.</p>
-<table>{tr_rows}</table>
-<h3>LFO · осциллограф</h3>
-<p>Четыре генератора: форма (∿ синус · △ треугольник · ⊿ пила · ⊓ меандр · S&amp;H случайная ступенька),
-<b>СКОРОСТЬ</b> (в режиме <b>BPM</b> — от 1/4 доли до 256 тактов на цикл, в режиме <b>Гц</b> — свободно),
-<b>ГЛУБИНА</b> (100 % — на половину хода фейдера в обе стороны). Кривые над панелями — форма и фаза прямо сейчас.</p>
-<p><b>Провода:</b> тяните от «ВЫХ» к гнезду под <b>любым</b> фейдером — на вкладке, в отсеке управления, под СИЛОЙ
-любого триггера. На одно гнездо можно несколько проводов — складываются. Правый клик по гнезду — снять.
-Оранжевая черта на фейдере — где он сейчас с учётом LFO.</p>
-<h3>Идеи патчей</h3>
+<p><b>МОРФИНГ ON / OFF</b> — OFF возвращает смену кадров первых версий (элементы, на такт, по папке), фейдеры ниже
+не действуют. Кнопки ниже ставят фейдер ВИД:</p>
+<table>{kind_rows}</table>
+<p>С эффектом <b>ЗУМ-ПОГРУЖЕНИЕ</b> (вкладка ЭФФЕКТЫ) смена фото идёт погружением в элемент — вместо ВИДА.</p>
+{table(["tr.kind", "T", "tr.dur", "tr.curve", "tr.quant", "tr.rand", "tr.order"])}
+</section>
+
+<section id="lfo">
+<h2><span class="eye">◉</span> LFO и провода</h2>
+<p>Четыре генератора — четыре «невидимые руки», которые сами качают фейдеры. У каждого:</p>
+<ul>
+<li><b>форма</b>: {wave_rows};</li>
+<li><b>СКОРОСТЬ</b> — в режиме <b>BPM</b> от 1/4 доли до 256 тактов на цикл (стоит на сетке трека), в режиме
+<b>Гц</b> — свободно, от 8 Гц до цикла в ~17 минут. Подпись под ручкой — длина цикла;</li>
+<li><b>ГЛУБИНА</b> — насколько качает: 100 % — на половину хода фейдера в обе стороны от его положения;</li>
+<li>входы <b>СИН · СКР · ГЛБ</b> — другой LFO может сбрасывать фазу этого (СИНК), качать его скорость или глубину;</li>
+<li>кривая над панелью — форма и фаза прямо сейчас.</li>
+</ul>
+<h3>Провода</h3>
+<ul>
+<li><b>Воткнуть</b> — тянуть мышью от гнезда <b>ВЫХ</b> LFO к гнезду под <b>любым</b> фейдером: вкладки ФЕЙДЕРЫ и
+ЭФФЕКТЫ, правый банк, СИЛА любого из 20 триггеров, ВХОД FX, входы другого LFO. С одного выхода — сколько угодно
+проводов; на одно гнездо — несколько, они складываются.</li>
+<li><b>Подсказки (0.3.1).</b> Наведите курсор на выход LFO — список всех его проводов и куда они идут (фейдер и где
+он); на гнездо фейдера — какие LFO его качают; на сам провод — откуда и куда. В каждой подсказке написано, как снять.</li>
+<li><b>Снять один провод</b> — правый клик по проводу или навести на провод и нажать <kbd>Del</kbd>.</li>
+<li><b>Снять все провода гнезда</b> — правый клик по гнезду фейдера (или <kbd>Del</kbd>, наведя на него).
+Правый клик по выходу LFO — снять последний провод этого LFO.</li>
+<li><b>Перенести</b> — тянуть провод с гнезда фейдера на другое; бросить мимо — снять.</li>
+<li>Провода из вкладки в банки — полупрозрачные. Видны, когда оба гнезда на экране.</li>
+</ul>
+<h3>Идеи на один провод</h3>
 <div class="cards">
-<div class="card"><h3>Дыхание</h3>LFO ∿, 16 тактов, глубина 20 % → ЯРКОСТЬ. Картинка медленно светлеет и темнеет.</div>
-<div class="card"><h3>Прилив</h3>LFO △, 32 такта, 60 % → ЭЛЕМЕНТЫ. Фото то почти целое, то рассыпается на куски.</div>
+<div class="card"><h3>Дыхание</h3>LFO ∿, 16 тактов, 20 % → ЯРКОСТЬ. Картинка медленно светлеет и темнеет.</div>
+<div class="card"><h3>Прилив</h3>LFO △, 32 такта, 60 % → ЭЛЕМЕНТЫ. Фото то почти целое, то рассыпается.</div>
 <div class="card"><h3>Рулетка переходов</h3>LFO S&amp;H, 4 такта, 100 % → ВИД. Каждая смена фото — другим способом.</div>
-<div class="card"><h3>Память</h3>LFO ∿, 64 такта → ОРИГИНАЛ + ВСПЫШКА 30 %. Иногда сквозь эффект проступает исходное фото.</div>
-<div class="card"><h3>Нерв</h3>LFO ⊓, 1 такт, 40 % → СИЛА № 4 АКЦН. Встряски через такт: сильно — тихо — сильно.</div>
-<div class="card"><h3>Сбой</h3>LFO ⊿ в Гц, быстро → ДЛИТ. и КРИВАЯ. Переходы то рвутся, то тянутся.</div>
+<div class="card"><h3>Память</h3>LFO ∿, 64 такта → ОРИГИНАЛ + ВСПЫШКА 30 %. Сквозь эффект проступает снимок.</div>
+<div class="card"><h3>Нерв</h3>LFO ⊓, 1 такт, 40 % → СИЛА №4 ТРЯСКА. Встряски через такт: сильно — тихо.</div>
+<div class="card"><h3>Оплывание</h3>LFO △, 16 тактов, 50 % → ГЕОМЕТРИЯ. Куски то острые, то круглые, как капли.</div>
 </div>
 </section>
 
-<section>
-<h2><span class="eye">◉</span> Отсек управления</h2>
-<p>Правый фейдербанк (клавиша <kbd>N</kbd>) — устройство цикла смены фото.</p>
-<table>{glob_rows}</table>
+<section id="fx">
+<h2><span class="eye">◉</span> Вкладка ЭФФЕКТЫ</h2>
+<p>Двенадцать приёмов из истории кино и видеоарта. У каждого: кнопка <b>ВЫКЛ / ВКЛ</b>, фейдер <b>СИЛА</b> (с гнездом
+LFO), кнопка <b>LFO —/1/2/3/4</b> (быстро подать генератор на силу) и схема «как работает». <b>ВСЁ ВЫКЛ</b> —
+выключить все, силу — по умолчанию. Эффекты входят плавно вместе с ВХОДОМ FX.</p>
+<table><tr><th>эффект</th><th>что видно · что делает СИЛА</th><th>откуда</th><th>под какую музыку</th></tr>
+{eff_rows}</table>
+<div class="note"><b>1-БИТ</b> инвертирует кадр не чаще 3 раз в секунду — безопасно для людей с
+фоточувствительностью. Тяжелее всего для видеокарты — ФИДБЕК, СЛИТ-СКАН и ПРОЕКЦИИ: на слабой машине включайте
+их по одному.</div>
 </section>
 
-<section>
-<h2><span class="eye">◉</span> Три заводских пресета</h2>
-<div class="cards">
-<div class="card"><h3>slow</h3>Очень мягко: мало элементов (8), фото сменяется раз в 32 такта наплывом по 16 долей,
-полосы скользят медленно, FX 45 %, образ плавно, вспышек нет.<br><i>LFO:</i> {e(wires("slow"))} — всё
-очень медленное (32–128 тактов).</div>
-<div class="card"><h3>medium</h3>Середина: не скучно, не хаос. 20 элементов, смена раз в 16 тактов, иногда
-случайный вид перехода, вспышки оригинала 20 %.<br><i>LFO:</i> {e(wires("medium"))} — 2–16 тактов.</div>
-<div class="card"><h3>trance</h3>Максимум: все 32 элемента, ОРИГИНАЛ 0, смена раз в 4 такта мерцанием,
-60 % случайных переходов, полосы и FX 200 %, вспышки 50 %.<br><i>LFO:</i> {e(wires("trance"))} — быстрые,
-от 1/4 такта.</div>
-</div>
-<p>Пресет хранит всё, кроме таблицы триггеров. Загрузка — вкладка ПРЕСЕТЫ, двойной клик.</p>
+<section id="trig">
+<h2><span class="eye">◉</span> Триггеры · левый банк</h2>
+<p>Левый фейдербанк (крышка «СМЕНА», клавиша <kbd>B</kbd>) и вкладка <b>ТРИГГЕРЫ</b>. Канал каждого триггера:</p>
+<ul>
+<li><b>ВКЛ</b> — включён ли; <b>СИЛА</b> (фейдер 0–200 %, гнездо LFO) — насколько сильно действует: 0 — не двигает
+картинку вовсе, 100 — как задумано, 200 — вдвое;</li>
+<li><b>ЧУВСТВ.</b> (ручка 0–200 %) — порог: больше — срабатывает чаще и от более тихого звука; меньше — только на
+самое явное;</li>
+<li><b>▶</b> — запустить действие вручную; <b>лампа</b> — вспышка при срабатывании; <b>столбик</b> — уровень признака
+сейчас; вертикальная подпись слева — что канал слышит.</li>
+</ul>
+<p>Тип: <i>уровень</i> — действует непрерывно, пока признак есть; <i>импульс</i> — короткий удар на атаку;
+<i>событие</i> — редкая крупная перемена. Вкладка ТРИГГЕРЫ показывает ещё счётчик срабатываний (раз и в минуту,
+<b>↺ СЧЁТЧИК</b>) и полосу «насколько признак близок к порогу».</p>
+<table><tr><th>№</th><th>канал</th><th>слышит</th><th>что делает</th><th>что видно на картинке</th><th>когда крутить</th></tr>
+{trig_rows}</table>
+<div class="note">Фейдеры триггеров сохраняются и в пресет (с 0.3.0), и отдельной таблицей в кеше набора фото
+(<code>&lt;кеш&gt;\\triggers\\*.json</code>) — у каждого набора своя «чувствительность».</div>
+<h3>RND и СБРОС</h3>
+<p><b>⚄ RND</b> — случайный набор ручек обоих банков, каждый раз новый, в разумных пределах. Нажимайте, пока не
+зацепит, потом SAVE. <b>↺ СБРОС</b> — все каналы и отсек управления по умолчанию. Передумали — <kbd>Ctrl+Z</kbd>.</p>
 </section>
 
-<section>
+<section id="bank">
+<h2><span class="eye">◉</span> Отсек управления · правый банк</h2>
+<p>Правый фейдербанк (клавиша <kbd>N</kbd>) — устройство цикла смены фото и движения содержимого. FX, ВХОД FX и
+ЗАДЕРЖКА — наверху.</p>
+{table(bank_keys)}
+</section>
+
+<section id="novice">
+<h2><span class="eye">◉</span> Два патча для новичков</h2>
+<p>Два готовых рецепта: спокойный и танцевальный. Соберите их по схеме руками — так быстрее всего понять, как
+провода и LFO меняют картинку. Или загрузите готовыми: они лежат заводскими пресетами.</p>
+{patches}
+<h3>Формы ВХОДА FX</h3>
+<table>{curve_rows}</table>
+</section>
+
+<section id="out">
 <h2><span class="eye">◉</span> Вывод на проектор</h2>
 <ul>
-<li><b>ВЫВОД ▶</b> — окно вывода на выбранный монитор. В окне <kbd>F</kbd> — полный экран, <kbd>Esc</kbd> — в окно.</li>
-<li><b>BLACKOUT</b> — чёрный на выходе. <b>фото на весь кадр</b> — без полос по бокам.</li>
-<li><b>Калибровка:</b> СЕТКА — тяните узлы (кривой экран, угол стены), плотность 2×2…8×8;
-<b>ШИР. · ВЫС. · X · Y</b> — размер и положение картинки.</li>
+<li><b>Монитор</b> + <b>Обновить</b> → <b>ВЫВОД ▶</b> — окно вывода на выбранный экран. <b>на весь экран</b> —
+без рамки. В окне вывода: <kbd>F</kbd> — полный экран, <kbd>Esc</kbd> — в окно.</li>
+<li><b>BLACKOUT</b> — чёрный на выходе (и в записи). <b>фото на весь кадр</b> — без полос по бокам (края обрезаются).</li>
+<li><b>Разрешение</b> — 1280×720, 1920×1080, 2560×1440, 3840×2160 (рендер, выход и запись). Слабая видеокарта —
+1280×720.</li>
+<li><b>Калибровка:</b> СЕТКА — тянуть узлы (кривой экран, угол стены), плотность 2×2…8×8; <b>ШИР. · ВЫС. · X · Y</b> —
+размер и место картинки.</li>
 <li><b>Маска</b> — вырезать картинку под объект: ▭ прямоугольник, ⬠ многоугольник (двойной клик — замкнуть),
 ✎ кисть, ⌫ ластик, ⇆ инверсия; РАСТ. — мягкий край, ОТСТ. — расширить / сузить.</li>
-<li>Калибровка хранится по монитору, отдельно от пресетов. <b>↺ СБРОС</b> — всё ровно.</li>
+<li>Калибровка хранится по монитору, отдельно от пресетов. <b>↺ СБРОС</b> — всё ровно.
+<code>GL_RENDERER</code> — какая видеокарта рисует, fps — сколько кадров в секунду.</li>
 </ul>
 </section>
 
-<section>
-<h2><span class="eye">◉</span> Фото и редактор элементов</h2>
-<p><b>Вкладка ФОТО:</b> папка фото и папка кеша. Новые фото — «Подготовить фото»: нейросеть SAM 2 находит
-объекты, отбор выбирает элементы, LaMa дорисовывает чистый фон (≈ 20 с на фото). Порядок показа — по номерам
-в именах файлов.</p>
-<p><b>Редактор элементов</b> (кнопка на вкладке ФОТО) — поправить, что стало элементом:</p>
+<section id="presets">
+<h2><span class="eye">◉</span> Пресеты</h2>
+<p>Пресет — все ручки, фейдеры, LFO, провода, переходы, эффекты, EQ / VOL, темп и (с 0.3.0) фейдеры 20 триггеров.
+<b>ЗАГРУЗИТЬ</b> (или двойной клик) · <b>СОХРАНИТЬ</b> · <b>СОХР. КАК…</b> · <b>ИМПОРТ…</b> (файл .json с флешки или из
+почты) · <b>УДАЛИТЬ</b> · <b>ПО УМОЛЧАНИЮ</b> (фейдеры триггеров не трогает — для них СБРОС под банком).
+Галочка <b>загружать с триггерами</b> — ставить ли каналы триггеров из пресета.</p>
+<div class="cards">
+<div class="card"><h3>slow</h3>Очень мягко: 8 элементов, смена раз в 32 такта наплывом, медленные полосы,
+FX 45 %, без вспышек.</div>
+<div class="card"><h3>medium</h3>Середина: 20 элементов, смена раз в 16 тактов, иногда случайный переход,
+вспышки 20 %.</div>
+<div class="card"><h3>trance</h3>Максимум: 32 элемента, ОРИГИНАЛ 0, смена раз в 4 такта мерцанием, полосы и
+FX 200 %.</div>
+<div class="card"><h3>старт-дыхание · старт-пульс</h3>Патчи для новичков из этого руководства.</div>
+</div>
+</section>
+
+<section id="claude">
+<h2><span class="eye">◉</span> Мост к Claude</h2>
+<p>Claude (Claude Desktop или Claude Code) может крутить ручки SMENA и собирать пресеты по описанию словами:
+«медленно, без вспышек, много диффузии, под эмбиент 70 BPM» — и Claude сам выставит ПЕРИОД, переходы, эффекты, LFO,
+провода и сохранит пресет под новым именем.</p>
+<h3>Как подключить</h3>
+<ol>
+<li>Вкладка <b>ПРЕСЕТЫ</b> → <b>МОСТ: ВЫКЛ</b> — нажать, станет <b>ВКЛ</b> (запоминается).</li>
+<li><b>ПОДКЛЮЧИТЬ К CLAUDE…</b> — окно с готовыми строками:
+<ul><li><b>Claude Desktop</b> — кнопка записывает SMENA в его настройки (старый файл настроек сохраняется копией
+<code>.bak</code>). Перезапустите Claude Desktop — в списке инструментов появится «smena».</li>
+<li><b>Claude Code</b> — скопировать команду <code>claude mcp add smena -- …</code> и выполнить в терминале.</li></ul></li>
+<li>SMENA должна быть запущена, мост включён. Пишите Claude по-русски, как живому техническому помощнику.</li>
+</ol>
+<h3>Что Claude может</h3>
+<table><tr><th>инструмент</th><th>что делает</th></tr>
+<tr><td><code>describe_params</code></td><td>узнать все ручки: название, диапазон, единицы, что делает (те же тексты, что в
+подсказках и в этом руководстве)</td></tr>
+<tr><td><code>get_state</code></td><td>что стоит сейчас: все ручки, пресет, номер фото, темп</td></tr>
+<tr><td><code>set_params</code></td><td>поменять ручки (сразу несколько); значения проверяются и ограничиваются
+диапазоном — сломать программу нельзя, <kbd>Ctrl+Z</kbd> работает</td></tr>
+<tr><td><code>list_presets · load_preset · save_preset</code></td><td>пресеты; существующий пресет без вашего
+согласия не перезаписывается</td></tr>
+<tr><td><code>next_photo · goto_photo</code></td><td>следующее фото (на сильной доле) или фото по номеру</td></tr>
+</table>
+<div class="note"><b>Безопасность.</b> Мост слушает только этот компьютер (127.0.0.1) и пускает только с секретным
+ключом из папки данных SMENA. Через мост не передаются ни фото, ни картинка, ни звук — только значения ручек и имена
+пресетов. По умолчанию мост выключен.</div>
+<h3>Примеры просьб</h3>
 <ul>
-<li><b>✦ SAM</b>: клик по элементу — убрать; по серому контуру кандидата — сделать элементом; в пустое место —
-нейросеть сама найдёт объект. <kbd>Shift</kbd>+клик — добавить точку, <kbd>Alt</kbd>+клик — исключить.</li>
-<li><b>✎ РУКА</b> — обвести от руки; <b>⬠ ТОЧКИ</b> — многоугольник; <b>⌫ ЛАСТИК</b> — срезать лишнее.</li>
-<li><b>Фигуры</b> ▭ ◯ △ ▬ ▮ ◔ — тянуть мышью: прямоугольник, эллипс, треугольник, полосы на всю ширину / высоту,
-сектор.</li>
-<li><b>⟲ ⟳ ⇋ ⊾</b> — повернуть, отразить фото, выровнять горизонт (оригинал сохраняется в
-«_SMENA_оригиналы», элементы готовятся заново).</li>
-<li>Свойства элемента: <b>верх / низ</b> (<kbd>H</kbd>) — какие триггеры на него действуют; <b>маска / прям.</b>
-(<kbd>R</kbd>) — по силуэту или прямоугольником; <b>ось X / Y</b> (<kbd>X</kbd>) — куда скользит содержимое.
-Красная пунктирная линия — граница «верх / низ», тянется мышью.</li>
-<li><b>Объединить</b> (<kbd>G</kbd>), <b>Убрать</b> (<kbd>Del</kbd>), отмена <kbd>Ctrl+Z</kbd>.
-<b>Собрать фото</b> (<kbd>B</kbd>) — пересобрать элементы. <b>Проверено и дальше</b> (<kbd>Пробел</kbd>) — фото
-размечено; по разметке можно <b>обучить модель</b>, и следующие наборы она будет резать «под вас».</li>
+<li>«Сделай пресет под дрон: фото меняются раз в 32 такта наплывом, диффузия, проекции света, никаких вспышек.»</li>
+<li>«Подключи LFO к мозаике, чтобы кадр делился медленно, раз в 16 тактов.»</li>
+<li>«Сейчас слишком дёргано — успокой, но оставь вращение круглых элементов.»</li>
 </ul>
 </section>
 
-<section>
+<section id="log">
+<h2><span class="eye">◉</span> ЖУРНАЛ, советы, отмена</h2>
+<ul>
+<li><b>ЖУРНАЛ</b> — всё, что происходило: загрузки, смены фото, ошибки; галочка — показывать и срабатывания
+триггеров. <b>↶ ↷</b> — отмена и повтор с подписью, что именно (<kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>).</li>
+<li><b>Мини-осциллограф на плашке</b> между банками — статус и бегущая строка советов; советы подстраиваются под то,
+что происходит («триггеры молчат — поднимите ЧУВСТВ.»). Клик — ЖУРНАЛ.</li>
+<li>Отмена помнит фейдеры, ручки, провода, загрузки пресетов, RND и СБРОС; быстрые движения одной ручки
+сливаются в одну запись.</li>
+</ul>
+</section>
+
+<section id="keys">
 <h2><span class="eye">◉</span> Клавиши</h2>
 <table>
 <tr><td><kbd>Пробел</kbd></td><td>пуск / стоп</td><td><kbd>← →</kbd></td><td>фото назад / вперёд</td></tr>
-<tr><td><kbd>Home</kbd></td><td>к первому фото</td><td><kbd>T</kbd></td><td>tap темпа</td></tr>
+<tr><td><kbd>Home</kbd></td><td>к первому фото</td><td><kbd>T</kbd></td><td>TAP темпа</td></tr>
 <tr><td><kbd>B</kbd> / <kbd>N</kbd></td><td>левый / правый банк</td><td><kbd>H</kbd></td><td>HUD</td></tr>
 <tr><td><kbd>M</kbd></td><td>беззвучно</td><td><kbd>Ctrl+S</kbd></td><td>SAVE</td></tr>
-<tr><td><kbd>Ctrl+Z</kbd></td><td>отмена СБРОС / RND</td><td></td><td></td></tr>
+<tr><td><kbd>Ctrl+Z</kbd></td><td>отмена</td><td><kbd>Ctrl+Y</kbd>, <kbd>Ctrl+Shift+Z</kbd></td><td>повтор</td></tr>
+<tr><td><kbd>Del</kbd></td><td>над проводом / гнездом — снять провод(а)</td><td><kbd>F</kbd> / <kbd>Esc</kbd></td>
+<td>окно вывода: полный экран / окно</td></tr>
 </table>
-<p>У каждой ручки и кнопки есть подсказка — наведите курсор. Всё, что вы делаете, пишется во вкладку ЖУРНАЛ.</p>
+<p>Клавиши работают и в русской раскладке. У каждой ручки и кнопки есть подсказка — наведите курсор.</p>
 </section>
 
 <footer>SMENA {VERSION} · ЛОМО · VJ · powered by Unknown_Tone</footer>
-</div></body></html>
 """
-OUT.parent.mkdir(parents=True, exist_ok=True)
-OUT.write_text(PAGE, encoding="utf-8")
-print(OUT)
+
+
+def page(fonts, tin, eye):
+    css = CSS.replace("{F}", fonts).replace("{TIN}", tin)
+    return (f'<!doctype html>\n<html lang="ru"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f"<title>SMENA {VERSION} — руководство</title><style>{css}</style></head>"
+            f'<body><div class="wrap">{body().replace("{EYE}", eye)}</div></body></html>\n')
+
+
+def data_uri(path, mime, width=None, fmt="PNG"):
+    raw = Path(path).read_bytes()
+    if width:                                    # тяжёлые картинки — меньше (только для самодостаточного файла; Qt, без PIL)
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
+        from PySide6.QtGui import QImage
+        im = QImage.fromData(raw)
+        if im.width() > width:
+            im = im.scaledToWidth(width, Qt.SmoothTransformation)
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.WriteOnly)
+        im.save(buf, fmt, 82 if fmt == "JPG" else -1)
+        raw, mime = bytes(ba), "image/jpeg" if fmt == "JPG" else "image/png"
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
+def main():
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(page("../../smena/ui/theme/smena_pipboy/fonts", "tin.png", "eye.png"), encoding="utf-8")
+    print(OUT)
+    if "--standalone" in sys.argv:
+        dst = Path(sys.argv[sys.argv.index("--standalone") + 1])
+        fonts = {n: data_uri(FONTS / n, "font/ttf") for n in ("VT323-Regular.ttf", "PTMono-Regular.ttf",
+                                                              "PT_Sans-Narrow-Web-Regular.ttf",
+                                                              "PT_Sans-Narrow-Web-Bold.ttf")}
+        html_ = page("@@F", data_uri(OUT.parent / "tin.png", "image/png", 520, "JPG"),
+                     data_uri(OUT.parent / "eye.png", "image/png", 400))
+        for n, uri in fonts.items():
+            html_ = html_.replace(f"@@F/{n}", uri)
+        dst.write_text(html_, encoding="utf-8")
+        print(dst, f"{dst.stat().st_size / 2**20:.1f} МБ")
+
+
+if __name__ == "__main__":
+    main()

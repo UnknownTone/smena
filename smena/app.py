@@ -83,7 +83,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("SMENA")
     app.setApplicationVersion(VERSION)
-    icon = ROOT / "packaging" / "icons" / "smena.png"
+    icon = ROOT / "packaging" / "icons" / "smena_eye.png"
     if icon.is_file():
         app.setWindowIcon(QIcon(str(icon)))
     if scale is None and fit_screen(app, settings):
@@ -100,7 +100,7 @@ def main():
     Params.install_factory()                               # заводские пресеты slow / medium / trance
     params.set("sync_ms", float(settings["sync_ms"] or 0.0))
     if settings["last_preset"] in params.preset_names():
-        params.load_preset(settings["last_preset"])
+        params.load_preset(settings["last_preset"], triggers=bool(settings.v.get("preset_triggers", True)))
 
     engine = AudioEngine()
     engine.triggers = Triggers(engine, params)

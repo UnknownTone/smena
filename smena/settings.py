@@ -2,9 +2,11 @@
 ~/Library/Application Support/SMENA; docs/build/04_PACKAGING.md §3, §5)."""
 import json
 import logging
+import os
 from pathlib import Path
 
-from smena.runtime import PKG_DIR, ROOT, data_dir, default_prep_python
+from smena import PREV_APP_IDS
+from smena.runtime import PKG_DIR, ROOT, data_dir, default_prep_python, seed_data_dir
 
 log = logging.getLogger("smena")
 
@@ -12,6 +14,19 @@ THEMES_DIR = PKG_DIR / "ui" / "theme"
 SAMPLE_CACHE = ROOT / "data" / "sample_cache"
 
 DATA_DIR = data_dir()
+
+def _seed():
+    """Первый запуск этой версии: настройки, пресеты и разметка — из ближайшей прошлой (её не меняем)."""
+    if os.environ.get("SMENA_DATA_DIR") or DATA_DIR.exists():
+        return None
+    for app_id in PREV_APP_IDS:
+        old = data_dir(app_id)
+        if old.exists() and seed_data_dir(DATA_DIR, old):
+            return old
+    return None
+
+
+SEEDED = _seed()
 SETTINGS_FILE = DATA_DIR / "settings.json"
 PRESET_DIR = DATA_DIR / "presets"
 LOG_DIR = DATA_DIR / "logs"
@@ -39,6 +54,8 @@ DEFAULTS = {
     "bank_open": False,            # фейдербанк раскрыт
     "ui_scale": None,              # масштаб интерфейса (None — подобрать по экрану при первом запуске)
     "photo_fill": True,            # фото на весь кадр (края обрезаются) / целиком с подложкой по бокам
+    "claude_bridge": False,
+    "known_sets": [],              # 0.3.0: знакомые наборы [{photos_dir, cache_dir, trigger_config}] — кнопки наборов        # мост к Claude (0.2): локальный API для MCP-сервера, по тумблеру на ПРЕСЕТАХ
 }
 
 

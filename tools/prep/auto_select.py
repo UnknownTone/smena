@@ -318,16 +318,15 @@ def big_pieces(img, masks, cands, picked, name):
 
 
 def model_proba(feats, model):
-    """Вероятность «элемент» по модели (логистическая регрессия, smena/editor/train.py)."""
-    names, mean, std, w = model["features"], model["mean"], model["std"], model["weights"]
-    x = [(feats.get(n, 0.0) - mu) / (sd or 1.0) for n, mu, sd in zip(names, mean, std)]
-    z = model["bias"] + sum(wi * xi for wi, xi in zip(w, x))
-    return 1.0 / (1.0 + math.exp(-max(min(z, 30), -30)))
+    """Вероятность «элемент» по модели (регрессия или бустинг — sel_model.py, обучение — smena/editor/train.py)."""
+    from sel_model import proba
+    return proba(feats, model)
 
 
-def model_select(masks, cands, feats, model):
-    """Отбор моделью: кандидаты с вероятностью ≥ порога, по убыванию, без больших перекрытий, ≤ MAX_ELEMENTS."""
-    thr = model.get("threshold", 0.5)
+def model_select(masks, cands, feats, model, thr=None):
+    """Отбор моделью: кандидаты с вероятностью ≥ порога, по убыванию, без больших перекрытий, ≤ MAX_ELEMENTS.
+    thr — порог ручки ОТБОР (строже ↔ щедрее); None — как обучено."""
+    thr = model.get("threshold", 0.5) if thr is None else thr
     rows = []
     for c in cands:
         f = feats.get(str(c["n"]))
@@ -388,8 +387,14 @@ def main():
     ap.add_argument("--vis-name", default="sel.jpg", help="имя картинки отбора в папке кандидатов")
     ap.add_argument("--features", action="store_true", help="заодно записать features.json (признаки кандидатов)")
     ap.add_argument("--model", default=None, help="модель отбора (data/labels/model.json) вместо правил")
+    ap.add_argument("--bias", type=float, default=50, help="ОТБОР: 0 — строже, 50 — как обучено, 100 — щедрее")
     a = ap.parse_args()
     model = json.loads(Path(a.model).read_text(encoding="utf-8")) if a.model else None
+    thr = None
+    if model:
+        from sel_model import bias_text, pick_threshold
+        thr = pick_threshold(model, a.bias)
+        print("отбор моделью —", bias_text(model, a.bias))
     sel = {}
     for cdir in sorted(Path(a.cands).iterdir()):
         if not (cdir / "cands.json").exists():
@@ -404,7 +409,7 @@ def main():
             (cdir / "features.json").write_text(json.dumps({"version": FEATURES_VERSION, "cands": feats},
                                                            ensure_ascii=False), encoding="utf-8")
         if model:
-            picked = model_select(masks, cands, feats, model)
+            picked = model_select(masks, cands, feats, model, thr)
         else:
             picked, rows = select(img, masks, cands)
         picked, big = big_pieces(img, masks, cands, picked, cdir.name)

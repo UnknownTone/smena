@@ -1,0 +1,47 @@
+{
+ "T": 16,
+ "tr.kind": 2,
+ "tr.dur": 8,
+ "tr.curve": 80,
+ "tr.quant": 1,
+ "gran": 16,
+ "orig": 45,
+ "orig.flash": 0,
+ "fx": 60,
+ "strips": 60,
+ "spread": 0.2,
+ "img.smooth": true,
+ "fx.diff.on": true,
+ "fx.diff.amt": 60,
+ "fx.chrono.on": true,
+ "fx.chrono.amt": 35,
+ "fxin": 100,
+ "fxin.mode": 0,
+ "fxin.curve": 3,
+ "lfo1.wave": 0,
+ "lfo1.rate": 30.0,
+ "lfo1.depth": 30.0,
+ "lfo1.sync": true,
+ "lfo2.wave": 1,
+ "lfo2.rate": 20.0,
+ "lfo2.depth": 40.0,
+ "lfo2.sync": true,
+ "lfo3.wave": 0,
+ "lfo3.rate": 25.0,
+ "lfo3.depth": 25.0,
+ "lfo3.sync": true,
+ "lfo.wires": [
+  [
+   1,
+   "gran"
+  ],
+  [
+   2,
+   "fx.chrono.amt"
+  ],
+  [
+   3,
+   "orig"
+  ]
+ ]
+}

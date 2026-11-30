@@ -4,6 +4,8 @@
 вдоль полярности прямо в шейдере: силуэт (альфа) стоит, RGB сдвигается, за краем — зеркальное повторение
 (эталон — render_demo.draw_element). Газетная вырезка (SPEC §4.6) — тот же шейдер: квад шире на поле каймы,
 под элементом тень и бумага (текстура из scene/assets.paper), лёгкое обесцвечивание.
+0.3.0: газета в показе выключена (фейдер ГАЗЕТА заменён на ГЕОМЕТРИЮ — силуэт по мип-уровням маски);
+№12 — масштаб элемента вокруг центра, №16 — поворот содержимого внутри контура (crot).
 
 0.1.2: смена кадра с фоном (наплыв, шторка, мерцание, через чёрное), непрозрачность элементов («ОРИГИНАЛ»),
 верхнее фото, выходной проход (ЯРКОСТЬ, калибровка сеткой, маски) → текстура выхода для HDMI и записи REC.
@@ -57,17 +59,41 @@ uniform float news;         // сила газетного эффекта 0..1 (
 uniform vec2 inner_off;     // расширенный uv → uv элемента: (uv - inner_off) * inner_scale
 uniform vec2 inner_scale;
 uniform vec2 shadow_off;    // смещение тени в uv расширенного квадрата
+uniform float crot;         // 0.3.0 №16: поворот содержимого внутри контура, радианы (по часовой +)
+uniform vec2 esize;         // размер элемента в пикселях (поворот без искажения пропорций)
+uniform float geom;         // 0.3.0 ГЕОМЕТРИЯ 0..1: 0 — исходный силуэт, 0.5 — скруглён, 1 — эллипс по рамке
 float mirror(float s) { float m = mod(s, 2.0); return m < 1.0 ? m : 2.0 - m; }
 void main() {
     vec2 e = (uv - inner_off) * inner_scale;
     bool inside = all(greaterThanEqual(e, vec2(0.0))) && all(lessThanEqual(e, vec2(1.0)));
-    float along = pol == 0 ? e.x : e.y;
-    float across = pol == 0 ? e.y : e.x;
+    vec2 c = e;                 // содержимое: силуэт (альфа) стоит, картинка поворачивается вокруг центра
+    if (crot != 0.0) {
+        vec2 q = (e - 0.5) * esize;
+        float co = cos(crot), si = sin(crot);
+        q = vec2(co * q.x + si * q.y, -si * q.x + co * q.y);
+        c = q / esize + 0.5;
+        c = vec2(mirror(c.x), mirror(c.y));          // за краем — зеркальное повторение
+    }
+    float along = pol == 0 ? c.x : c.y;
+    float across = pol == 0 ? c.y : c.x;
     int j = clamp(int(across * float(nstrip)), 0, nstrip - 1);
     float s = mirror(along - offs[j]);
-    vec2 suv = pol == 0 ? vec2(s, e.y) : vec2(e.x, s);
-    float ea = inside ? texture(tex, e).a : 0.0;
-    vec3 rgb = texture(tex, clamp(suv, 0.0, 1.0)).rgb;
+    vec2 suv = pol == 0 ? vec2(s, c.y) : vec2(c.x, s);
+    float ea = inside ? textureLod(tex, e, 0.0).a : 0.0;
+    vec3 rgb = textureLod(tex, clamp(suv, 0.0, 1.0), 0.0).rgb;
+    if (geom > 0.0 && inside) {
+        // силуэт: размытая маска (мип-уровень ~ радиус скругления) с порогом 0.5 — углы и линии оплывают;
+        // дальше поле маски перетекает в поле эллипса, вписанного в рамку, — без скачков
+        vec2 ts = vec2(textureSize(tex, 0));
+        float kr = clamp(geom * 2.0, 0.0, 1.0);
+        float ke = clamp(geom * 2.0 - 1.0, 0.0, 1.0);
+        float lod = log2(max(kr * 0.12 * min(ts.x, ts.y), 1.0));
+        float fs = textureLod(tex, e, lod).a;
+        float fe = clamp(0.5 + (1.0 - length((e - 0.5) * 2.0)) * 2.0, 0.0, 1.0);
+        float f = mix(fs, fe, ke);
+        float aa = max(fwidth(f), 1e-3);
+        ea = mix(ea, smoothstep(0.5 - aa, 0.5 + aa, f), clamp(geom * 10.0, 0.0, 1.0));
+    }
     if (news <= 0.0) {
         color = vec4(rgb, ea * opacity);
         return;
@@ -121,6 +147,53 @@ void main() {
     color = vec4(texture(tex, uv).rgb * gain * m, 1.0);
 }
 """
+# ЗУМ-ПОГРУЖЕНИЕ: следующее фото (inner) — внутри элемента-окна (mask); k → 1 — окно раскрывается на весь кадр
+FS_ZOOM = """
+#version 330
+in vec2 uv;
+out vec4 color;
+uniform sampler2D inner;
+uniform sampler2D mask;
+uniform vec4 inner_rect;     // где лежит следующее фото, пиксели холста
+uniform vec2 canvas;
+uniform float k;
+void main() {
+    vec2 p = vec2(gl_FragCoord.x, canvas.y - gl_FragCoord.y);
+    vec2 iuv = (p - inner_rect.xy) / inner_rect.zw;
+    vec4 c = texture(inner, clamp(iuv, 0.0, 1.0));
+    float m = mix(texture(mask, uv).a, 1.0, k);
+    color = vec4(c.rgb, m);
+}
+"""
+# ПРОЕКЦИИ СВЕТА: яркий кусок фото на плоскости в 3D (поворот, глубина, перспектива), сложение света
+VS_PROJ = """
+#version 330
+in vec2 corner;
+uniform vec3 center;         // x, y — NDC, z — глубина (0 — экран, больше — дальше)
+uniform vec2 half_size;      // NDC
+uniform vec2 rot;            // поворот вокруг X и Y, радианы
+uniform float aspect;
+out vec2 uv;
+void main() {
+    vec2 q = (corner - 0.5) * 2.0 * half_size;
+    vec3 v = vec3(q.x * aspect, q.y, 0.0);
+    float cy = cos(rot.y), sy = sin(rot.y), cx = cos(rot.x), sx = sin(rot.x);
+    v = vec3(cy * v.x + sy * v.z, v.y, -sy * v.x + cy * v.z);
+    v = vec3(v.x, cx * v.y - sx * v.z, sx * v.y + cx * v.z);
+    v += vec3(center.x * aspect, center.y, -center.z);
+    float f = 2.2 / max(0.6, 2.2 - min(v.z, 1.2));      // ближе камеры не подлетает — без выворота
+    gl_Position = vec4(v.x / aspect * f, v.y * f, 0.0, 1.0);
+    uv = vec2(corner.x, 1.0 - corner.y);
+}
+"""
+FS_PROJ = """
+#version 330
+in vec2 uv;
+out vec4 color;
+uniform sampler2D tex;
+uniform float opacity;
+void main() { vec4 t = texture(tex, uv); color = vec4(t.rgb, t.a * opacity); }
+"""
 WARP_SUB = 12              # каждая клетка сетки — 12×12 квадов (плавный изгиб)
 
 
@@ -151,6 +224,8 @@ class Renderer:
         self.prog_el = ctx.program(vertex_shader=VS_QUAD, fragment_shader=FS_EL)
         self.prog_blit = ctx.program(vertex_shader=VS_BLIT, fragment_shader=FS_BLIT)
         self.prog_warp = ctx.program(vertex_shader=VS_WARP, fragment_shader=FS_WARP)
+        self.prog_zoom = ctx.program(vertex_shader=VS_QUAD, fragment_shader=FS_ZOOM)
+        self.prog_proj = ctx.program(vertex_shader=VS_PROJ, fragment_shader=FS_PROJ)
         self.vao_warp = None
         self.mask_white = ctx.texture((1, 1), 1, b"\xff")
         self.mask_tex = None
@@ -163,10 +238,13 @@ class Renderer:
         self.vao_img = ctx.vertex_array(self.prog_img, [(quad, "2f", "corner")])
         self.vao_el = ctx.vertex_array(self.prog_el, [(quad, "2f", "corner")])
         self.vao_blit = ctx.vertex_array(self.prog_blit, [(quad, "2f", "corner")])
+        self.vao_zoom = ctx.vertex_array(self.prog_zoom, [(quad, "2f", "corner")])
+        self.vao_proj = ctx.vertex_array(self.prog_proj, [(quad, "2f", "corner")])
         self.textures = {}         # (ключ фото, имя) → [текстура, кадр последнего использования]
         self.paper_none = ctx.texture((1, 1), 2, bytes(2))   # заглушка, когда газеты нет
         self.frame_no = 0
         self.blackout = False
+        self.postfx = None                 # пост-эффекты вкладки ЭФФЕКТЫ (0.2) — создаются при первом включении
         self.resize(size)
 
     def resize(self, size):
@@ -186,7 +264,9 @@ class Renderer:
         self.map_version = None
 
     # ------------------------------------------------------------ текстуры
-    def _tex(self, assets, name):
+    def _tex(self, assets, name, mip=False):
+        """Текстура картинки фото; mip — с мип-уровнями (элементы: ГЕОМЕТРИЯ берёт размытую маску из них,
+        сама картинка читается с уровня 0 — как без мипов)."""
         k = (assets.key, name)
         t = self.textures.get(k)
         if t is None:
@@ -196,7 +276,11 @@ class Renderer:
             w, h, data = img
             tex = self.ctx.texture((w, h), 4, data)
             tex.repeat_x = tex.repeat_y = False
-            tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+            if mip:
+                tex.build_mipmaps()
+                tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+            else:
+                tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
             t = self.textures[k] = [tex, 0]
         t[1] = self.frame_no
         return t[0]
@@ -312,18 +396,31 @@ class Renderer:
         if self.blackout or not clock.master:
             self._finish()
             return
-        for p in (self.prog_img, self.prog_el):
+        for p in (self.prog_img, self.prog_el, self.prog_zoom):
             p["canvas"].value = (W, H)
-        self._backgrounds(clock, loader)
+        zs = clock.zoom_state() if hasattr(clock, "zoom_state") else None
+        if zs:
+            self._zoom_scene(clock, loader, zs)           # ЗУМ-ПОГРУЖЕНИЕ: старое фото с камерой + новое в окне
+        else:
+            self._backgrounds(clock, loader)
         # элементы: past → master → future
         ctx.enable(moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         pe = self.prog_el
         pe["tex"].value = 0
         pe["paper"].value = 1
+        geom = getattr(clock, "geom", 0.0)
         for inst, e, x, y, ang, news, alpha, k in clock.draw_list():
+            if zs:                                        # погружение: старое фото нарисовано целиком камерой,
+                if inst is clock.past:                    # элементы нового проявляются к концу
+                    continue
+                if inst is clock.master:
+                    u = zs[2]
+                    alpha *= max(0.0, min(1.0, (u - 0.6) / 0.4)) ** 2
+                    if alpha <= 0.01:
+                        continue
             a = loader.get(inst.entry)
-            tex = self._tex(a, e.file) if a else None
+            tex = self._tex(a, e.file, mip=True) if a else None
             if tex is None:
                 continue
             tex.use(0)
@@ -340,23 +437,159 @@ class Renderer:
                 pe["news"].value = float(news)
             else:
                 self.paper_none.use(1)
-                pe["rect"].value = (x, y, e.w, e.h)
+                sc = getattr(e, "scale", 1.0)              # №12: масштаб вокруг центра элемента
+                pe["rect"].value = (x - e.w * (sc - 1) / 2, y - e.h * (sc - 1) / 2, e.w * sc, e.h * sc)
                 pe["inner_off"].value = (0.0, 0.0)
                 pe["inner_scale"].value = (1.0, 1.0)
                 pe["news"].value = 0.0
             pe["angle"].value = math.radians(ang)
+            pe["crot"].value = math.radians(getattr(e, "crot", 0.0)) * k
+            pe["geom"].value = geom * k
+            pe["esize"].value = (max(e.w, 1.0), max(e.h, 1.0))
             pe["pol"].value = 0 if e.pol == "X" else 1
             pe["nstrip"].value = e.nstrip
             offs = [o * k for o in e.strip_offsets()] + [0.0] * (MAX_STRIPS - e.nstrip)
             pe["offs"].value = offs[:MAX_STRIPS]
             pe["opacity"].value = float(alpha)
             self.vao_el.render(moderngl.TRIANGLE_STRIP)
+        st = clock.fx_state() if hasattr(clock, "fx_state") else None
+        if st and st["amt"].get("proj", 0) > 0:
+            self._projections(clock, loader, st["amt"]["proj"])
         self._overlay(*overlay)
         if clock.flash_k > 0:                       # вспышка оригинала: белая вспышка камеры, быстро гаснет
             ctx.enable(moderngl.BLEND)
             ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
             self._img(self.white, (0, 0, W, H), 1.0, 0.92 * clock.flash_k ** 4)
+        self._effects(clock)
         self._finish()
+
+    def _effects(self, clock):
+        """Пост-эффекты (0.2): СЛИТ-СКАН, ДАТАМОШ, ХРОНОФОТО, СОРТИРОВКА, 1-БИТ — поверх готовой сцены."""
+        st = clock.fx_state() if hasattr(clock, "fx_state") else None
+        if not st or not any(v > 0 for v in st["amt"].values()):
+            if self.postfx and self.postfx.hist:
+                self.postfx.release()
+            return
+        if self.postfx is None:
+            from smena.render.effects import PostFX
+            self.postfx = PostFX(self.ctx)
+        self.postfx.apply(self.color, self.fbo, self.size, st)
+
+    # ------------------------------------------------------- ЗУМ-ПОГРУЖЕНИЕ
+    def _zoom_scene(self, clock, loader, zs):
+        """Камера приближается к элементу-окну прошлого фото; в окне — следующее фото, к концу оно ровно на весь
+        кадр (без склейки): точка p → C + (p − T)·z, z = S^u, C — от цели к центру экрана."""
+        rect, el, u = zs
+        ctx = self.ctx
+        W, H = self.size
+        rx, ry, rw, rh = rect
+        Tx, Ty = rx + rw / 2, ry + rh / 2
+        S = max(W / max(rw, 1), H / max(rh, 1))
+        z = S ** u
+        Cx, Cy = Tx + (W / 2 - Tx) * u, Ty + (H / 2 - Ty) * u
+
+        def tf(x, y, w, h):
+            return (Cx + (x - Tx) * z, Cy + (y - Ty) * z, w * z, h * z)
+
+        past, master = clock.past, clock.master
+        pa, ma = loader.get(past.entry), loader.get(master.entry)
+        ctx.disable(moderngl.BLEND)
+        if pa:
+            if not past.full:
+                pw, ph = past.entry.meta["size"]
+                sc = max(W / pw, H / ph)
+                self._img(self._tex(pa, "_blur"), tf((W - pw * sc) / 2, (H - ph * sc) / 2, pw * sc, ph * sc), 0.45)
+            self._img(self._tex(pa, "background.png"), tf(*past.rect), 1.0)
+            ctx.enable(moderngl.BLEND)
+            ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+            pe = self.prog_el
+            pe["tex"].value = 0
+            pe["paper"].value = 1
+            self.paper_none.use(1)
+            for e in past.elements:                       # старое фото целиком: элементы на местах (кроме окна)
+                if e is el:
+                    continue
+                tex = self._tex(pa, e.file, mip=True)
+                if tex is None:
+                    continue
+                tex.use(0)
+                pe["rect"].value = tf(e.home[0], e.home[1], e.w, e.h)
+                pe["inner_off"].value = (0.0, 0.0)
+                pe["inner_scale"].value = (1.0, 1.0)
+                pe["news"].value = 0.0
+                pe["angle"].value = 0.0
+                pe["crot"].value = 0.0
+                pe["geom"].value = 0.0
+                pe["pol"].value = 0 if e.pol == "X" else 1
+                pe["nstrip"].value = e.nstrip
+                pe["offs"].value = [0.0] * MAX_STRIPS
+                pe["opacity"].value = 1.0
+                self.vao_el.render(moderngl.TRIANGLE_STRIP)
+        if ma:                                            # следующее фото — в окне
+            inner = self._tex(ma, "background.png")
+            mask = self._tex(pa, el.file) if (pa and el is not None) else self.white
+            if inner is not None and mask is not None:
+                mx, my, mw, mh = master.rect
+                R = (Tx + (mx - W / 2) / S, Ty + (my - H / 2) / S, mw / S, mh / S)
+                ctx.enable(moderngl.BLEND)
+                ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+                inner.use(0)
+                mask.use(1)
+                pz = self.prog_zoom
+                pz["inner"].value = 0
+                pz["mask"].value = 1
+                pz["inner_rect"].value = tf(*R)
+                pz["k"].value = max(0.0, min(1.0, (u - 0.7) / 0.3))
+                pz["rect"].value = tf(rx, ry, rw, rh)
+                pz["angle"].value = 0.0
+                self.vao_zoom.render(moderngl.TRIANGLE_STRIP)
+        ctx.disable(moderngl.BLEND)
+
+    # ------------------------------------------------------- ПРОЕКЦИИ СВЕТА
+    def _projections(self, clock, loader, amt):
+        """Яркие куски фото на плоскостях в глубине: поворот, наклон, копии уходят вдаль; 60–100 % — здание гаснет."""
+        import time as _t
+        m = clock.master
+        a = loader.get(m.entry) if m else None
+        if not a or not a.patches:
+            return
+        ctx = self.ctx
+        W, H = self.size
+        ctx.enable(moderngl.BLEND)
+        ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        dark = max(0.0, (amt - 0.6) / 0.4) * 0.88
+        if dark > 0:
+            self._img(self.white, (0, 0, W, H), 0.0, dark)     # здание гаснет
+        ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE        # свет складывается
+        pp = self.prog_proj
+        pp["aspect"].value = W / H
+        pp["tex"].value = 0
+        t = _t.perf_counter()
+        ox, oy, rw, rh = m.rect
+        copies = 1 + int(3 * min(1.0, amt / 0.6))
+        for i, ((cx, cy, pw, ph), img) in enumerate(a.patches):
+            k = (a.key, f"#patch{i}")
+            tx = self.textures.get(k)
+            if tx is None:
+                w, h, data = img
+                tex = self.ctx.texture((w, h), 4, data)
+                tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+                tex.repeat_x = tex.repeat_y = False
+                tx = self.textures[k] = [tex, 0]
+            tx[1] = self.frame_no
+            tx[0].use(0)
+            px, py = ox + cx * rw, oy + cy * rh                  # место куска в кадре
+            nx, ny = px / W * 2 - 1, 1 - py / H * 2
+            hs = (pw * rw / W, ph * rh / H)
+            for j in range(copies):
+                ph_ = t * (0.11 + 0.03 * i) + i * 1.7 + j * 0.9
+                depth = 0.15 + j * (0.35 + 0.5 * amt) + (0.25 + 0.4 * amt) * (0.5 + 0.5 * math.sin(ph_))
+                pp["center"].value = (nx + 0.08 * j * math.sin(ph_ * 0.7), ny + 0.05 * j * math.cos(ph_), depth)
+                pp["half_size"].value = (hs[0] * (1 + 0.25 * j), hs[1] * (1 + 0.25 * j))
+                pp["rot"].value = (0.45 * amt * math.sin(ph_ * 0.8 + j), 0.8 * amt * math.sin(ph_ + j * 0.5))
+                pp["opacity"].value = min(1.0, 0.35 + amt) * (1.0 - j / (copies + 0.5)) * 0.9
+                self.vao_proj.render(moderngl.TRIANGLE_STRIP)
+        ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
 
     def _img(self, tex, rect, gain, alpha=1.0):
         if tex is None:

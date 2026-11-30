@@ -7,9 +7,9 @@ import math
 import random
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QConicalGradient, QFont, QLinearGradient, QPainter, QPen, QRadialGradient
-from PySide6.QtWidgets import QInputDialog, QWidget
+from PySide6.QtWidgets import QInputDialog, QToolTip, QWidget
 
 from smena.ui.theme import THEME
 
@@ -545,6 +545,13 @@ class Jack(QWidget):
             p.drawEllipse(QRectF(6, 6, 4, 4))
         p.end()
 
+    def event(self, e):
+        """0.3.1: подсказка гнезда — живая: куда / откуда идут провода и как их снять."""
+        if e.type() == QEvent.ToolTip and hasattr(self.patch, "jack_tip"):
+            QToolTip.showText(e.globalPos(), self.patch.jack_tip(self, self.toolTip()), self)
+            return True
+        return super().event(e)
+
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.patch.begin(self, e.globalPosition())
@@ -567,9 +574,10 @@ class PlateButton(QWidget):
     toggled = Signal(bool)
 
     def __init__(self, icon="play", text="", w=64, h=34, checkable=False, lamp=False, lamp_color="#ff3b2a",
-                 parent=None):
+                 parent=None, glow=False):
         super().__init__(parent)
         self.icon, self.text, self.checkable, self.lamp = icon, text, checkable, lamp
+        self.glow = glow                # 0.2.1: включённая — значок светится (ПУСК)
         self.lamp_color = QColor(lamp_color)
         self.checked = False
         self._down = False
@@ -650,8 +658,16 @@ class PlateButton(QWidget):
         p.setPen(QPen(line, 1))
         p.setBrush(Qt.NoBrush)
         p.drawPolygon(chamfer(inner.adjusted(3, 3, -3, -3), 2))
-        yel = QColor("#fff200") if (self.checked or not self.checkable) else QColor("#a39a20")
-        cx, cy = W / 2, H / 2 + dy
+        stateful = self.checkable or self.lamp            # с лампой — показывает состояние, даже без тоггла
+        yel = QColor("#fff200") if (self.checked or not stateful) else QColor("#6e6820")
+        cx, cy = W / 2 + (5 if self.lamp and not self.text else 0), H / 2 + dy
+        if self.glow and self.checked:                    # ореол за значком — издалека видно, что идёт показ
+            halo = QRadialGradient(QPointF(cx, cy), H * 0.55)
+            halo.setColorAt(0, QColor(255, 242, 0, 110))
+            halo.setColorAt(1, QColor(255, 242, 0, 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(QPointF(cx, cy), H * 0.55, H * 0.55)
         p.setPen(Qt.NoPen)
         p.setBrush(yel)
         s = min(H * 0.34, 9)
@@ -671,6 +687,20 @@ class PlateButton(QWidget):
             k = 1 if self.icon == "down" else -1
             p.drawPolygon(QPolygonF([QPointF(cx - s * 1.0, cy - k * s * 0.45), QPointF(cx + s * 1.0, cy - k * s * 0.45),
                                      QPointF(cx, cy + k * s * 0.6)]))
+        elif self.icon in ("set_prev", "set_next"):      # 0.3.0: набор фото — папка со стрелкой
+            fw, fh = s * 1.7, s * 1.25
+            fx, fy = cx - fw / 2, cy - fh / 2 + s * 0.15
+            p.setPen(QPen(yel, 1.4))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(QRectF(fx, fy, fw, fh))
+            p.drawLine(QPointF(fx, fy), QPointF(fx + fw * 0.35, fy - s * 0.35))
+            p.drawLine(QPointF(fx + fw * 0.35, fy - s * 0.35), QPointF(fx + fw * 0.6, fy))
+            p.setPen(Qt.NoPen)
+            p.setBrush(yel)
+            k = -1 if self.icon == "set_prev" else 1
+            ay, a = fy + fh / 2, s * 0.45
+            p.drawPolygon(QPolygonF([QPointF(cx - k * a, ay - a), QPointF(cx + k * a, ay),
+                                     QPointF(cx - k * a, ay + a)]))
         elif self.icon == "first":                       # |◀◀
             p.drawRect(QRectF(cx - s * 1.25, cy - s * 0.8, s * 0.3, s * 1.6))
             for k in (0, 1):
@@ -705,3 +735,12 @@ class PlateButton(QWidget):
             p.setPen(yel)
             p.drawText(QRectF(tx, dy, W - tx, H), Qt.AlignCenter, self.text)
         p.end()
+
+
+def css(w, rules):
+    """Свой стиль виджета + правило подсказки (0.2.1). Без него подсказка виджета со своим стилем берёт
+    «#PipScreen QWidget { background: transparent }» — текст висит прозрачным поверх экрана."""
+    acc = THEME.c("accent").name()
+    w.setStyleSheet(f"{rules}\nQToolTip {{ background: #0b0a05; color: #f3f1e4; border: 2px solid {acc}; "
+                    f"font-size: 15px; padding: 7px 10px; }}")
+    return w

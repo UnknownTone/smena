@@ -41,8 +41,10 @@ class SoundTab(QWidget):
         row.addWidget(lbl("ИСТОЧНИК", "dim"))
         self.devices = QComboBox()
         self.devices.setMinimumWidth(200)
+        self.devices.setToolTip("откуда брать звук: системный вывод (loopback) или вход звуковой карты")
         row.addWidget(self.devices, 1)
         b = QPushButton("Обновить")
+        b.setToolTip("перечитать список звуковых устройств (если подключили карту или наушники)")
         b.clicked.connect(win.refresh_devices)
         row.addWidget(b)
         v.addLayout(row)
@@ -109,8 +111,10 @@ class SoundTab(QWidget):
         self.manual.setRange(40, 300)
         self.manual.setDecimals(1)
         self.manual.setValue(120.0)
+        self.manual.setToolTip("ручной темп, BPM: впишите число и нажмите «Задать» (АВТО — вернуть поиск темпа)")
         man.addWidget(self.manual)
         bset = QPushButton("Задать")
+        bset.setToolTip("зафиксировать ручной темп из поля слева (сохраняется в пресет)")
         bset.clicked.connect(lambda: eng.beat.set_manual(self.manual.value()))
         man.addWidget(bset)
         man.addSpacing(12)
@@ -200,6 +204,27 @@ class SoundTab(QWidget):
 
     def toggle_mute(self):
         self.mute.toggle()
+
+    # ---------------------------------------------- «звук» пресета (0.2): EQ, громкость, темп
+    def sound_state(self):
+        bt = self.win.engine.beat
+        return {"eq": [round(f.value, 2) for f in self.eq], "volume": round(self.vol.value, 1),
+                "tempo": round(bt.manual_bpm, 2) if bt.manual_bpm > 0 else 0.0}
+
+    def apply_sound(self, d):
+        """Загрузка пресета: ручки EQ / VOL встают на место (вместе с ручками наверху), темп — ручной или авто."""
+        for f, x in zip(self.eq, d.get("eq", [])):
+            f.set_value(float(x), emit=False)
+        if "volume" in d:
+            self.vol.set_value(float(d["volume"]), emit=False)
+        self._eq()
+        if "tempo" in d:
+            bpm = float(d["tempo"] or 0.0)
+            if bpm > 0:
+                self.win.engine.beat.set_manual(bpm)
+                self.manual.setValue(bpm)
+            else:
+                self.win.engine.beat.set_auto()
 
     def _choose_file(self):
         start = self.win.settings.v.get("test_file") or ""
