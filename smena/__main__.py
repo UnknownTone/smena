@@ -10,5 +10,8 @@ else:
     if sys.platform == "win32" or getattr(sys, "frozen", False):
         import multiprocessing
         multiprocessing.freeze_support()
+    if getattr(sys, "frozen", False) and len(sys.argv) > 2 and sys.argv[1] == "-c":
+        exec(sys.argv[2])                                     # сборка как python -c: выполнить и выйти, без окна
+        sys.exit(0)
     from smena.app import main
     main()

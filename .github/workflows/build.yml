@@ -55,6 +55,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/out/*.exe
+          prerelease: ${{ contains(github.ref_name, '-') }}   # метка вида v0.9.3-pre → pre-release
 
   macos:
     if: github.event_name != 'workflow_dispatch' || inputs.target != 'windows'
@@ -107,3 +108,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/out/*.dmg
+          prerelease: ${{ contains(github.ref_name, '-') }}   # метка вида v0.9.3-pre → pre-release

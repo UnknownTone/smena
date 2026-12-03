@@ -130,7 +130,9 @@ class TinBody(QWidget):
     def _cv_check(self):
         """0.9.3: есть ли OpenCV у python корпуса — один раз за запуск, в фоне. None — проверка идёт / не начата."""
         prog, args = script_cmd(self.prep_python, SHELL_SCRIPT, [], light=True)
-        if prog != str(self.prep_python):                # сборка: корпус рисует само приложение (cv2 внутри)
+        # сборка: корпус рисует само приложение (cv2 внутри); prep_python может совпадать с самим приложением —
+        # тогда «SMENA -c import cv2» открыло бы второе окно
+        if args[:1] == ["--run-script"] or prog != str(self.prep_python):
             return True
         key = str(self.prep_python)
         if key in _CV:

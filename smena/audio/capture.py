@@ -75,7 +75,10 @@ def _sc():
     import soundcard
     # soundcard при импорте сам включает свои предупреждения — глушим после импорта
     # («data discontinuity» в loopback бывает при тишине и безвредна)
-    warnings.filterwarnings("ignore", category=soundcard.SoundcardRuntimeWarning)
+    # класс предупреждения есть только в Windows-версии soundcard (на macOS его нет)
+    w = getattr(soundcard, "SoundcardRuntimeWarning", None)
+    if w:
+        warnings.filterwarnings("ignore", category=w)
     return soundcard
 
 
