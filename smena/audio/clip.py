@@ -53,16 +53,18 @@ class ClipMeter:
     def lamp(self, now):
         return now - self.last_t < LAMP_S
 
+    # 0.9.5: frac / shelves зовёт главный поток (вкладка ЗВУК), а push — поток звука. Перебор deque, пока в него
+    # дописывают, — RuntimeError «deque mutated during iteration»; list(deque) копирует атомарно (под GIL).
     def frac(self, now, window=WINDOW_S):
         c = t = 0
-        for ts, n, total, _ in self.hist:
+        for ts, n, total, _ in list(self.hist):
             if now - ts <= window:
                 c += n
                 t += total
         return c / t if t else 0.0
 
     def shelves(self, now, window=WINDOW_S):
-        return sum(sh for ts, _, _, sh in self.hist if now - ts <= window)
+        return sum(sh for ts, _, _, sh in list(self.hist) if now - ts <= window)
 
 
 class Overload:

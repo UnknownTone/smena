@@ -89,6 +89,7 @@ class AudioEngine:
         self.beat = BeatTracker(SR / HOP)
         self.events = deque(maxlen=200)     # (номер, время, текст) — журнал для вкладки ЗВУК
         self._seq = 0
+        self._ev_lock = threading.Lock()    # 0.9.5: пишут поток звука и главный — читать через events_since
         self.triggers = None                # audio/triggers.py — подключается после создания Params
         self.eq = Eq(SR)
         self.rec_tap = None                 # REC: функция(блок (n, 2) после эквалайзера) или None
@@ -165,9 +166,16 @@ class AudioEngine:
             return "🔊 выход по умолчанию"
 
     def log_event(self, text):
-        self._seq += 1
-        self.events.append((self._seq, time.time(), text))
+        with self._ev_lock:
+            self._seq += 1
+            self.events.append((self._seq, time.time(), text))
         log.info(text)
+
+    def events_since(self, seq):
+        """0.9.5: события с номером больше seq — копия под замком. Раньше главное окно перебирало deque, пока
+        поток звука в него дописывал (на СТОПе — часто): RuntimeError «deque mutated during iteration»."""
+        with self._ev_lock:
+            return [e for e in self.events if e[0] > seq]
 
     # --------------------------------------------------------------- захват
     def start(self, device_id=None):

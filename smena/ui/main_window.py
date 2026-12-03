@@ -1,5 +1,6 @@
-"""Главное окно SMENA 0.1.2: верхняя панель (ut2 · SMENA, источник, СДВИГ / FX, ⏮ ПУСК/СТОП, ◀ счётчик ▶, BPM,
-TAP · RESET, HUD, SAVE, REC), видоискатель, экран с вкладками, фейдербанк под катом внизу.
+"""Главное окно SMENA: верхняя панель в одну линию (SMENA, VOL OUT, ЗАДЕРЖКА / FX / RUN FX, ⏮ ПУСК/СТОП, ИНВЕРСИЯ,
+◀ счётчик ▶, BPM, HUD, SAVE, REC; 0.9.5: источник и TAP / RESET — только на вкладке ЗВУК), видоискатель, экран
+с вкладками, фейдербанк под катом внизу.
 Таймер 30 Гц обновляет индикаторы, 60 Гц — сцену и превью; после кадра — выходной проход (HDMI), запись REC.
 
 Клавиши: Пробел — пуск / стоп, ← → — фото, Home — к первому фото, T — tap, H — HUD, B — фейдербанк,
@@ -9,12 +10,13 @@ import logging
 import os
 import time
 
-from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
 
 from smena import VERSION
+from smena.perfmon import MON
 from smena.render.mapping import Mapping
 from smena.render.recorder import Recorder
 from smena.scene.actions import Actions
@@ -41,6 +43,7 @@ from smena.ui.widgets import BeatIndicator, FrameCounter, Knob, PlateButton, Sca
 log = logging.getLogger("smena.ui")
 
 BANK_H = 282
+PRESET_LBL_W = 64                 # 0.9.5: ширина подписи пресета под SAVE (верхняя панель — в одну линию)
 MIN_W, MIN_H = 1560, 900          # минимум окна (макет 1920×1080); меньше экран — app.fit_screen уменьшает масштаб
 def status_prio(text, kind):
     """0.9.2: приоритет события в окне статуса (None — не показывать). Смену фото в показе не писать."""
@@ -179,7 +182,7 @@ class MainWindow(QMainWindow):
         tb.setContentsMargins(0, 0, 0, 0)
         self._row1 = tb
         tbv = QVBoxLayout()                               # 0.3.1: второй ряд — сюда переезжают EQ / VOL и
-        tbv.setContentsMargins(18, 7, 18, 7)              # ЗАДЕРЖКА / FX / RUN FX, если в один ряд не влезают
+        tbv.setContentsMargins(12, 7, 12, 7)              # ЗАДЕРЖКА / FX / RUN FX, если в один ряд не влезают
         tbv.setSpacing(4)
         tbv.addLayout(tb)
         self._row2w = QWidget()
@@ -314,7 +317,7 @@ class MainWindow(QMainWindow):
         self.set_bank("r", bool(settings.v.get("bank_open_r", settings["bank_open"])))
         self.patch.raise_()
         if params.current:
-            self.preset_lbl.setText(f"пресет: {params.current}")
+            self._show_preset(params.current)
 
         params.changed.connect(self._param)
         self._param("sync_ms")
@@ -355,7 +358,7 @@ class MainWindow(QMainWindow):
     def _top_bar(self):
         """Верхняя полоса — узкая, в одну строку; группы разделены тонкими линиями."""
         top = QHBoxLayout()
-        top.setSpacing(4)
+        top.setSpacing(0)                                # 0.9.5: промежутки — только у линий (было 4 px у каждого)
 
         self._folds = []                                 # 0.2.1: группы, которые прячутся в узком окне
 
@@ -366,9 +369,9 @@ class MainWindow(QMainWindow):
             top.addStretch(1)
 
         def fold(lay, prio):
-            """Группа в своей коробке: в узком окне прячется (с линией перед ней) — сначала меньший prio.
-            prio 1–2 — дубли вкладки ЗВУК (источник, TAP / RESET) — прячутся; prio ≥ 3 (ЗАДЕРЖКА / FX / RUN FX,
-            EQ / VOL) — переезжают во второй ряд (0.3.1: FX и RUN FX есть только здесь)."""
+            """Группа в своей коробке: в узком окне (уже 1536) переезжает во второй ряд — сначала меньший prio.
+            prio ≥ 3 (ЗАДЕРЖКА / FX / RUN FX, VOL OUT) — переезжают (0.3.1: FX и RUN FX есть только здесь);
+            prio 1–2 (дубли вкладки ЗВУК) — прятались; в 0.9.5 их сверху нет."""
             w = QWidget()
             lay.setContentsMargins(0, 0, 0, 0)
             w.setLayout(lay)
@@ -404,16 +407,8 @@ class MainWindow(QMainWindow):
         top.addLayout(brand)
         sep()
 
-        src = QVBoxLayout()
-        src.setSpacing(2)
-        src.addWidget(engrave("ЗВУК · ИСТОЧНИК", "engrave_dim"))
-        self.top_devices = QComboBox()
-        self.top_devices.setFixedWidth(156)
-        self.top_devices.setToolTip("Откуда брать звук: то, что играет компьютер (loopback), или вход звуковой "
-                                    "карты.")
-        self.top_devices.activated.connect(lambda i: self.select_device(self._device_ids[i]))
-        src.addWidget(self.top_devices)
-        # 0.9.2: эквалайзер — только на вкладке ЗВУК; наверху — VOL OUT сразу после источника
+        # 0.9.5: источник звука — только на вкладке ЗВУК (был дублем наверху: панель не влезала в одну линию)
+        # 0.9.2: эквалайзер — только на вкладке ЗВУК; наверху — VOL OUT
         self.eq_knobs = []
         st = self.settings
         self.vol_knob = Knob(0, 100, 100, 1, label="VOL OUT", unit="%", size=24, ring=True, compact="under",
@@ -422,7 +417,6 @@ class MainWindow(QMainWindow):
                                   "анализ, не влияет.")
         self.vol_knob.set_value(float(st["volume"]), emit=False)
         self.vol_knob.valueChanged.connect(lambda x: self.sound_tab.vol.set_value(x))
-        top.addWidget(fold(src, 1))
         top.addWidget(fold(group(self.vol_knob, spacing=0), 9))   # VOL OUT виден всегда (второй ряд)
         sep()
 
@@ -495,10 +489,8 @@ class MainWindow(QMainWindow):
         self.top_beats = BeatIndicator("body")
         bpm.addWidget(self.top_beats, 0, Qt.AlignRight)
         top.addLayout(bpm)
-        top.addWidget(engrave("BPM", "engrave_dim"), 0, Qt.AlignVCenter)
-        top.addWidget(fold(group(button("TAP", "TAP — настучать темп (клавиша T), нужно 4+ удара", self.tap, w=64, h=22),
-                            button("RESET", "RESET — сбросить настуканный темп, вернуть авто-BPM", self.tap_reset,
-                                   w=64, h=22), spacing=4, vertical=True), 2))
+        top.addSpacing(4)
+        top.addWidget(engrave("BPM", "engrave_dim"), 0, Qt.AlignVCenter)   # 0.9.5: TAP / RESET — на вкладке ЗВУК
         sep()
 
         self.hud_btn = button("HUD", "HUD — служебные подписи поверх превью (клавиша H); на HDMI не идут",
@@ -514,8 +506,10 @@ class MainWindow(QMainWindow):
                                         "Имя спрашивается, только если пресет ещё не выбран", self.save_all, w=64, h=30))
         self.preset_lbl = engrave("пресет —", "engrave_dim")
         self.preset_lbl.setToolTip("Текущий пресет. SAVE пишет в него.")
+        self.preset_lbl.setFixedWidth(PRESET_LBL_W)      # 0.9.5: длинное имя не раздвигает панель — «…»
+        self.preset_lbl.setAlignment(Qt.AlignCenter)
         sv_col.addWidget(self.preset_lbl, 0, Qt.AlignHCenter)
-        self.params.preset_changed.connect(lambda n: self.preset_lbl.setText(f"пресет: {n}" if n else "пресет —"))
+        self.params.preset_changed.connect(self._show_preset)
         self.rec_btn = PlateButton("", "REC", w=84, h=34, checkable=True, lamp=True)
         self.rec_btn.toggled.connect(self.set_rec)
         self.update_rec_tip()
@@ -616,9 +610,7 @@ class MainWindow(QMainWindow):
     def toggle_bank(self, side):
         bank = self.bank_l if side == "l" else self.bank_r
         self.set_bank(side, not bank.isVisible())
-        self.settings.save()
-        self.engine.log_event(("левый" if side == "l" else "правый") + " фейдербанк: "
-                              + ("открыт" if bank.isVisible() else "закрыт"))
+        self.settings.save()                             # 0.9.5: «фейдербанк открыт / закрыт» в журнал не пишется
 
     def _bank_ghosts(self):
         """«Призраки» LFO на фейдерах банков (глобальные и VALUE каналов)."""
@@ -663,7 +655,7 @@ class MainWindow(QMainWindow):
         cur = self.settings["audio_device"]
         if cur not in self._device_ids:
             cur = None
-        for combo in (self.top_devices, self.sound_tab.devices):
+        for combo in (self.sound_tab.devices,):           # 0.9.5: сверху источника больше нет
             combo.blockSignals(True)
             combo.clear()
             combo.addItems(labels)
@@ -674,7 +666,7 @@ class MainWindow(QMainWindow):
         self.settings["audio_device"] = dev_id
         self.settings.save()
         i = self._device_ids.index(dev_id)
-        for combo in (self.top_devices, self.sound_tab.devices):
+        for combo in (self.sound_tab.devices,):
             combo.blockSignals(True)
             combo.setCurrentIndex(i)
             combo.blockSignals(False)
@@ -732,10 +724,19 @@ class MainWindow(QMainWindow):
         if on == self.playing:
             return
         self.playing = on
+        if on:
+            self._drop_stopped_triggers()               # 0.9.5: накопленное за СТОП не выполняется на ПУСК
         self.clock.set_paused(not on)
+        tr = getattr(self.engine, "triggers", None)
+        if tr is not None:
+            tr.paused = not on
         self.play_btn.setChecked(on)
         self.stop_btn.setChecked(not on)
         self.engine.log_event("ПУСК" if on else "СТОП — кадр замер")
+        n = getattr(self, "_stop_dropped", 0)
+        if on and n:
+            MON.event("за СТОП не выполнено срабатываний триггеров: %d", n)
+        self._stop_dropped = 0
 
     def save_all(self):
         """SAVE: пресет (все ручки) + таблица триггеров (её файл в кеше набора)."""
@@ -880,15 +881,32 @@ class MainWindow(QMainWindow):
         if not self.clock.paused:
             self.clock.update(now)
             self.actions.update(now)
+        else:
+            self._drop_stopped_triggers()
         self.overlay.update(now)
         need = self.clock.needed()
         for e in need:
             self.loader.request(e)
         self.loader.keep_only(need)
         self.perf.frame(now)
+        self.view.gl.render_frame()                      # 0.9.5: кадр — здесь, а не в отрисовке превью
         self.view.gl.update()
         if self.output_win:
             self.output_win.update()
+
+    def _drop_stopped_triggers(self):
+        """0.9.5: на СТОПе срабатывания не копятся (было: до 256 событий, на ПУСК — все разом в одном кадре).
+        Лампы и журнал показывают, что триггеры слышат; выполнять их некуда — кадр замер."""
+        tr = getattr(self.engine, "triggers", None)
+        if tr is None:
+            return
+        n = len(tr.events)
+        if n:
+            tr.events.clear()
+            self._stop_dropped = getattr(self, "_stop_dropped", 0) + n
+        seen = getattr(self.actions, "_entry_seen", None)
+        if seen is not None:                             # въезды future тоже не копятся
+            seen.update({k: tr.entry[k] for k in seen})
 
     def open_editor(self):
         """Редактор элементов — отдельное окно (можно на второй монитор, показ не прерывается)."""
@@ -902,7 +920,16 @@ class MainWindow(QMainWindow):
 
     def set_render_size(self, size):
         self.clock.set_size(size)
-        self.view.set_render_size(size)
+        self.view.set_render_size(size)                 # событие и видеопамять — в perf.log (render/host.py)
+
+    # ------------------------------------------------- 0.9.5: события окна
+    def changeEvent(self, e):
+        if e.type() == QEvent.WindowStateChange:
+            s = self.windowState()
+            MON.event("главное окно: %s", "свёрнуто" if s & Qt.WindowMinimized else
+                      "развёрнуто" if s & Qt.WindowMaximized else "полный экран" if s & Qt.WindowFullScreen
+                      else "восстановлено")
+        super().changeEvent(e)
 
     def manual_trigger(self, n):
         self.engine.triggers.manual(n)
@@ -1022,13 +1049,12 @@ class MainWindow(QMainWindow):
 
         self.sound_tab.tick(now)
         self.status_scope.push(f.level.get("bass", 0.0) * 0.6 + (f.rms_db + 60.0) / 60.0 * 0.4)
-        for seq, _, text in list(eng.events):              # новые события журнала → бегущая строка
-            if seq > self._ev_seen:
-                self._ev_seen = seq
-                kind = status_kind(text)
-                prio = status_prio(text, kind)
-                if prio is not None:
-                    self.status_scope.add_event(text, kind, prio)
+        for seq, _, text in eng.events_since(self._ev_seen):   # новые события журнала → бегущая строка
+            self._ev_seen = seq
+            kind = status_kind(text)
+            prio = status_prio(text, kind)
+            if prio is not None:
+                self.status_scope.add_event(text, kind, prio)
         self.status_scope.tick(now)
         if self.bridge.running:
             self.bridge.poll()
@@ -1053,6 +1079,7 @@ class MainWindow(QMainWindow):
             self._fps_n, self._fps_t = gl.frames, now
             self.output_tab.tick(self.fps)
             self.perf.second(now, self.fps)
+            MON.second(now)                              # 0.9.5: строка в perf.log
         clk = self.clock
         nxt = 1 if clk.shutter_pending else 0               # ▶ нажат — счётчик уже показывает, куда идём
         self.counter.set((clk.master.index + nxt) % max(1, len(clk.entries)) + 1 if clk.master else None, len(clk.entries))
@@ -1085,6 +1112,8 @@ class MainWindow(QMainWindow):
             return
         old = getattr(self, "_dpi_screen", None)
         if old is not sc:
+            MON.event("главное окно: экран %s, %dx%d, масштаб %.2f", sc.name(), sc.size().width(),
+                      sc.size().height(), sc.devicePixelRatio())
             if old is not None:
                 try:
                     old.logicalDotsPerInchChanged.disconnect(self._dpi_slot)
@@ -1135,10 +1164,18 @@ class MainWindow(QMainWindow):
                 self.engine.log_event("⚠ монитор вывода отключён — окно вывода на основном экране, в окне")
         QTimer.singleShot(0, self._ensure_visible)
 
+    def _show_preset(self, name):
+        """Подпись под SAVE: имя пресета, длинное — с «…» (полное — в подсказке)."""
+        text = name or "пресет —"                        # имя — без «пресет:», чтобы влезало в ширину SAVE
+        fm = self.preset_lbl.fontMetrics()
+        self.preset_lbl.setText(fm.elidedText(text, Qt.ElideRight, PRESET_LBL_W))
+        self.preset_lbl.setToolTip(f"Текущий пресет: {name}. SAVE пишет в него." if name
+                                   else "Текущий пресет. SAVE пишет в него.")
+
     def _fit_top(self):
-        """Верхняя полоса по ширине окна: если не влезает — по очереди убираем группы (источник → TAP/RESET → ЗАДЕРЖКА/FX
-        → EQ/VOL). Дубли вкладки ЗВУК прячутся, остальное (0.3.1) переезжает во второй ряд плашки — EQ, VOL, FX и
-        RUN FX видны при любой ширине. Минимум окна — по содержимому, чтобы ничего не наезжало друг на друга."""
+        """Верхняя полоса по ширине окна: 0.9.5 — в одну линию от 1536 логических px (1920 при масштабе 125 %);
+        уже — ЗАДЕРЖКА / FX / RUN FX, затем VOL OUT переезжают во второй ряд плашки (0.3.1), видны при любой
+        ширине. Минимум окна — по содержимому, чтобы ничего не наезжало друг на друга."""
         if not getattr(self, "_folds", None) or getattr(self, "_fitting", False):
             return
         self._fitting = True

@@ -19,6 +19,8 @@ def app():
         QSurfaceFormat.setDefaultFormat(fmt)
         QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
         _APP = QApplication(["smena-tests"])
+        from smena import perfmon
+        perfmon.GL.install()                     # 0.9.5: учёт GL-ресурсов и в тестах (без perf.log)
     return _APP
 
 

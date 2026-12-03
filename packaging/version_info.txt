@@ -1,13 +1,13 @@
 # Сведения о версии для SMENA.exe (Windows, «Свойства → Подробно»). Версию обновляет tools/build/package.py.
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(0, 9, 3, 0), prodvers=(0, 9, 3, 0), mask=0x3f, flags=0x0, OS=0x40004,
+  ffi=FixedFileInfo(filevers=(0, 9, 5, 0), prodvers=(0, 9, 5, 0), mask=0x3f, flags=0x0, OS=0x40004,
                     fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('041904B0', [
       StringStruct('ProductName', 'SMENA'),
       StringStruct('FileDescription', 'SMENA — photo VJ'),
-      StringStruct('FileVersion', '0.9.3'),
-      StringStruct('ProductVersion', '0.9.3'),
+      StringStruct('FileVersion', '0.9.5'),
+      StringStruct('ProductVersion', '0.9.5'),
       StringStruct('LegalCopyright', '(c) 2026 Unknown_Tone. MIT (code), CC BY-NC 4.0 (art)'),
       StringStruct('OriginalFilename', 'SMENA.exe')])]),
     VarFileInfo([VarStruct('Translation', [0x0419, 1200])])

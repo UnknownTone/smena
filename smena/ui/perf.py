@@ -112,9 +112,10 @@ class PerfControl:
         ctx = getattr(w.view.gl, "ctx", None)
         vendor = ctx.info.get("GL_VENDOR", "") if ctx else ""
         self.state = gpu.diagnose(renderer, vendor)
+        # 0.9.5: в статус — только та, что рисует; список адаптеров DXGI — лишь в файл журнала
         for a in self.state.adapters:
-            w.engine.log_event(f"видеокарта: {a.text()}" + (" — программная" if a.software else ""))
-        w.engine.log_event(f"рисует: {self.state.name or renderer}")
+            log.info("адаптер: %s%s", a.text(), " — программный" if a.software else "")
+        w.engine.log_event(f"видеокарта: {self.state.name or renderer}")
         self.battery = gpu.on_battery()
         w.engine.log_event("питание: " + {True: "от батареи", False: "от сети", None: "не известно"}[self.battery])
         w.output_tab.set_gpu(self.state)

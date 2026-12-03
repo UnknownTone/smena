@@ -89,7 +89,7 @@ class RecFailTests(unittest.TestCase):
             self.assertGreater(rec.dropped, 0)
             rec._drop_t -= 60
             self.assertTrue(rec.check())
-            self.assertTrue(any("пропущено" in e for e in r.events), r.events)
+            self.assertTrue(any("повторено" in e for e in r.events), r.events)
             t0 = time.perf_counter()
             rec.stop()
             self.assertLess(time.perf_counter() - t0, 1.0)

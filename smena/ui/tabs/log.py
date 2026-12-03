@@ -123,9 +123,7 @@ class LogTab(QWidget):
             if new != old:
                 self.last_change = f"{NAMES.get(k, k)} {fmt(old)} → {fmt(new)}"
                 self.win.engine.log_event(f"{NAMES.get(k, k)}: {fmt(old)} → {fmt(new)}")
-        for seq, ts, text in list(self.win.engine.events):
-            if seq <= self._seq:
-                continue
+        for seq, ts, text in self.win.engine.events_since(self._seq):   # 0.9.5: копия под замком
             self._seq = seq
             if not self.trig.isChecked() and text.startswith("№"):
                 continue

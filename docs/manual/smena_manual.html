@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SMENA 0.9.2 — руководство</title><style>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SMENA 0.9.5 — руководство</title><style>
 @font-face { font-family: VT323; src: url("../../smena/ui/theme/smena_pipboy/fonts/VT323-Regular.ttf"); }
 @font-face { font-family: "PT Mono"; src: url("../../smena/ui/theme/smena_pipboy/fonts/PTMono-Regular.ttf"); }
 @font-face { font-family: "PT Sans Narrow"; src: url("../../smena/ui/theme/smena_pipboy/fonts/PT_Sans-Narrow-Web-Regular.ttf"); }
@@ -69,7 +69,7 @@ footer { text-align:center; color: var(--dim); margin-top: 26px; font-size: 13px
 </style></head><body><div class="wrap">
 <header>
   <img src="eye.png" alt="">
-  <h1>SMENA 0.9.2</h1>
+  <h1>SMENA 0.9.5</h1>
   <div class="sub">ЛОМО · VJ &nbsp;·&nbsp; РУКОВОДСТВО СМЕНЫ &nbsp;·&nbsp; powered by Unknown_Tone</div>
   <div class="hazard"></div>
 </header>
@@ -78,8 +78,8 @@ footer { text-align:center; color: var(--dim); margin-top: 26px; font-size: 13px
 <section id="start">
 <h2><span class="eye">◉</span> Быстрый старт</h2>
 <ol>
-<li><b>Звук.</b> Наверху <b>ЗВУК · ИСТОЧНИК</b> — «по умолчанию: …» (всё, что играет компьютер). Включите музыку —
-на вкладке ЗВУК зашевелятся столбики, наверху появится темп BPM.</li>
+<li><b>Звук.</b> Вкладка <b>ЗВУК</b> → <b>ИСТОЧНИК</b> — «по умолчанию: …» (всё, что играет компьютер). Включите
+музыку — на вкладке ЗВУК зашевелятся столбики, наверху появится темп BPM.</li>
 <li><b>Фото.</b> Вкладка <b>ФОТО</b> → папка фото и папка кеша (готовые элементы). Без своих фото — демо-набор
 подставляется сам.</li>
 <li><b>Пуск.</b> ▶ наверху (или <kbd>Пробел</kbd>). Фото начнут сменять друг друга под музыку.</li>
@@ -190,22 +190,20 @@ footer { text-align:center; color: var(--dim); margin-top: 26px; font-size: 13px
 
 <section id="top">
 <h2><span class="eye">◉</span> Верхняя полоса</h2>
-<p>Самое нужное во время выступления. В узком окне (ноутбук, масштаб Windows 125–150 %) полоса становится
-двухрядной: СДВИГ / FX переезжают во второй ряд, VOL OUT и RUN FX видны всегда. Источник и TAP / RESET в узком
-окне прячутся — они же есть на вкладке ЗВУК. Эквалайзер — на вкладке ЗВУК.</p>
+<p>Самое нужное во время выступления — в одну линию (окно 1920 при масштабе Windows 100–125 %). Окно ещё
+уже — СДВИГ / FX / RUN FX, затем VOL OUT переезжают во второй ряд и видны всегда. Источник звука, TAP / RESET
+и эквалайзер — на вкладке ЗВУК.</p>
 <svg viewBox="0 0 860 92" class=patch role="img" aria-label="верхняя полоса">
 <rect x="4" y="10" width="852" height="44" rx="3" class=box />
-<text x="14" y="38" class=t>ИСТОЧНИК</text><text x="86" y="38" class=dst>VOL OUT</text>
+<text x="14" y="38" class=t>SMENA</text><text x="86" y="38" class=dst>VOL OUT</text>
 <text x="166" y="38" class=t>СДВИГ · FX · RUN FX</text>
 <text x="300" y="38" class=t>◀◀ ⏮</text><rect x="342" y="18" width="70" height="28" rx="3" class=master />
 <text x="366" y="38" class=dst>▶</text><text x="420" y="38" class=t>■ ⏭ ▶▶</text>
 <text x="478" y="38" class=dst>ИНВЕРСИЯ</text><text x="566" y="38" class=t>◀ 003/054 ▶</text>
-<text x="660" y="38" class=t>BPM · TAP</text><text x="740" y="38" class=t>HUD SAVE REC</text>
+<text x="660" y="38" class=t>BPM</text><text x="740" y="38" class=t>HUD SAVE REC</text>
 <text x="14" y="78" class=t>вдавлена та кнопка, что действует сейчас: идёт показ — ▶, стоп — ■</text>
 </svg>
 <table><tr><th>что</th><th>что делает</th><th>что видно / слышно</th></tr>
-<tr><td><b>ЗВУК · ИСТОЧНИК</b></td><td>что слушать: системный выход (loopback — всё, что играет компьютер) или вход
-звуковой карты.</td><td>Traktor / Reaper на ASIO в loopback не видны — берите вход карты или виртуальный кабель.</td></tr>
 <tr><td><b>VOL OUT</b></td><td>громкость выхода SMENA, 0–100 %: звук в режиме «файл» и в записи REC.</td>
 <td>На то, что слышит анализ, не влияет. Лампочка в ручке: <b>красная</b> — 0 (тишина), <b>зелёная</b> — тем ярче,
 чем громче.</td></tr>
@@ -229,8 +227,8 @@ footer { text-align:center; color: var(--dim); margin-top: 26px; font-size: 13px
 <tr><td><b>◀ 003/054 ▶</b></td><td>счётчик: номер фото / всего; стрелки — фото назад и вперёд по ходу показа.</td>
 <td>При ИНВЕРСИИ «вперёд» ведёт к меньшему номеру. После нажатия ▶ счётчик сразу показывает фото, которое
 придёт.</td></tr>
-<tr><td><b>BPM · TAP · RESET</b></td><td>темп находится сам по звуку. Промахнулся — TAP (4+ удара, <kbd>T</kbd>),
-RESET — обратно в авто. Полоски под числом — доли такта.</td><td>От темпа зависят все «такты» и «доли»:
+<tr><td><b>BPM</b></td><td>темп находится сам по звуку. Промахнулся — <kbd>T</kbd> (4+ удара) или TAP на вкладке
+ЗВУК, RESET там же — обратно в авто. Полоски под числом — доли такта.</td><td>От темпа зависят все «такты» и «доли»:
 CYCLE, LFO в режиме BPM, переходы.</td></tr>
 <tr><td><b>HUD</b></td><td>служебные подписи поверх превью (<kbd>H</kbd>).</td><td>На проектор и в запись не идут.</td></tr>
 <tr><td><b>SAVE</b></td><td>всё в текущий пресет (подпись под кнопкой): фейдеры, ручки, LFO, провода, эффекты,
@@ -270,7 +268,8 @@ EQ / VOL, темп, фейдеры 20 триггеров + таблицу три
 <section id="sound">
 <h2><span class="eye">◉</span> Вкладка ЗВУК</h2>
 <ul>
-<li><b>ИСТОЧНИК</b> и <b>Обновить</b> — устройство (если подключили карту или наушники — Обновить).</li>
+<li><b>ИСТОЧНИК</b> и <b>Обновить</b> — устройство (если подключили карту или наушники — Обновить). Traktor /
+Reaper на ASIO в loopback не видны — берите вход карты или виртуальный кабель.</li>
 <li><b>ФАЙЛ… ▶</b> — тестовый режим: SMENA сама играет аудиофайл (mp3, flac, wav…) и слушает его. Звук идёт через
 EQ и VOL. ▶ ещё раз — стоп, снова слушается устройство. Удобно настраиваться без пульта.</li>
 <li><b>Столбики SUB · BASS · LMID · MID · HMID · HIGH · RMS</b> — громкость полос прямо сейчас. Пустые столбики
@@ -795,5 +794,5 @@ FX 200 %.</div>
 <p>Клавиши работают и в русской раскладке. У каждой ручки и кнопки есть подсказка — наведите курсор.</p>
 </section>
 
-<footer>SMENA 0.9.2 · ЛОМО · VJ · powered by Unknown_Tone</footer>
+<footer>SMENA 0.9.5 · ЛОМО · VJ · powered by Unknown_Tone</footer>
 </div></body></html>

@@ -100,6 +100,7 @@ class Triggers:
         self.ks = 1
         self.n_active = 0
         self.events = deque(maxlen=256)
+        self.paused = False                                   # 0.9.5: СТОП — события не выполняются (журнал так и пишет)
         self.flash = {n_: -1e9 for n_ in range(1, 21)}
         self.entry = {"bottom": -1e9, "top": -1e9}
         self.dropout_on = False
@@ -141,7 +142,8 @@ class Triggers:
         if n in (1, 12, 14, 15) or manual:
             from smena.triggers_table import TRIGGERS
             t = TRIGGERS[n - 1]
-            self.eng.log_event(f"{'▶ ' if manual else ''}№{n} {t.short}: {t.action}")
+            stop = "СТОП, не выполняется — " if self.paused else ""
+            self.eng.log_event(f"{stop}{'▶ ' if manual else ''}№{n} {t.short}: {t.action}")
 
     def manual(self, n):
         self.fire(n, time.perf_counter(), 1.0, manual=True)

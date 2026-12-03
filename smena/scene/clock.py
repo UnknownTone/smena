@@ -165,9 +165,12 @@ class MasterClock:
                 self.goto(self.master.index, keep_past=False)
 
     def set_size(self, size):
+        """Размер рендера: раскладка пересобирается с текущего фото. 0.9.5: раньше показ начинался заново
+        с фото 1 — в том числе при автоснижении качества (АВТО) посреди выступления."""
         if tuple(size) != (self.W, self.H):
             self.W, self.H = size
-            self.past = self.master = self.future = None     # перестроить раскладку
+            if self.master is not None:
+                self.goto(self.master.index, keep_past=False, quiet=True)
 
     def _new(self, index):
         self._seed += 1
@@ -340,9 +343,9 @@ class MasterClock:
         self._begin_cycle(c0)
         self.log(f"смена фото: master {self.master.name} ({self.master.index + 1}/{len(self.entries)})")
 
-    def goto(self, index, keep_past=True):
+    def goto(self, index, keep_past=True, quiet=False):
         """Сразу к фото №index (⏮ — к первому, ◀ — к предыдущему): его элементы на местах,
-        элементы прежнего фото уходят как past."""
+        элементы прежнего фото уходят как past. quiet — без строки в журнале (пересборка раскладки)."""
         if not self.entries or self.master is None:
             return
         n = len(self.entries)
@@ -359,7 +362,8 @@ class MasterClock:
         self.tr_kind = ELEM
         self.change_beat = self.beat
         self._begin_cycle(math.floor(self.beat))
-        self.log(f"к фото {self.master.index + 1}/{n}: {self.master.name}")
+        if not quiet:
+            self.log(f"к фото {self.master.index + 1}/{n}: {self.master.name}")
 
     def set_paused(self, on):
         """СТОП — кадр замирает; ПУСК — показ продолжается с того же фото (новый цикл)."""

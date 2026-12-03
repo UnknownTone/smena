@@ -252,6 +252,8 @@ class Renderer:
         self.frame_no = 0
         self.blackout = False
         self.postfx = None                 # пост-эффекты вкладки ЭФФЕКТЫ (0.2) — создаются при первом включении
+        self.generation = 0                # 0.9.5: +1 при каждом пересоздании текстур сцены и выхода
+        self.out_mips = False              # 0.9.5: окно вывода меньше кадра — нужны мип-уровни выхода
         self.resize(size)
 
     def resize(self, size):
@@ -266,12 +268,16 @@ class Renderer:
         self.color.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
         self.fbo = self.ctx.framebuffer(color_attachments=[self.color])
         self.out_color = self.ctx.texture(size, 4)         # выход: HDMI и запись
-        self.out_color.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        # 0.9.5: без мип-уровней по умолчанию — раньше фильтр требовал мипы, а строил их только снимок калибровки
+        # (без маски): окно вывода в уменьшенном виде брало старые мипы без маски. Мипы — по запросу (out_mips).
+        self.out_color.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self._out_mip_filter = False
         self.out_fbo = self.ctx.framebuffer(color_attachments=[self.out_color])
         self.fbo.use()
         for o in old:
             o.release()
         self.map_version = None
+        self.generation += 1                               # 0.9.5: окно вывода и REC узнают о новых текстурах
 
     # ------------------------------------------------------------ текстуры
     def _tex(self, assets, name, mip=False):
@@ -637,6 +643,7 @@ class Renderer:
         ctx.clear(0.0, 0.0, 0.0, 1.0)
         ctx.disable(moderngl.BLEND)
         if self.blackout:
+            self._out_mipmaps()                            # чёрное и в мип-уровнях
             return
         self.color.use(0)
         (self.mask_tex if use_mask and self.mask_tex else self.mask_white).use(1)
@@ -648,6 +655,16 @@ class Renderer:
         for k, v in (cc or CC_OFF).items():
             pw[k].value = v
         self.vao_warp.render(moderngl.TRIANGLES)
+        self._out_mipmaps()
+
+    def _out_mipmaps(self):
+        """0.9.5: мип-уровни выхода — только когда окно вывода меньше кадра, и всегда по свежему кадру."""
+        if self.out_mips:
+            self.out_color.build_mipmaps()
+        if self.out_mips != self._out_mip_filter:
+            self._out_mip_filter = self.out_mips
+            self.out_color.filter = ((moderngl.LINEAR_MIPMAP_LINEAR if self.out_mips else moderngl.LINEAR),
+                                     moderngl.LINEAR)
 
     def snapshot(self, mapping, gain, level=2, cc=None):
         """Уменьшенный кадр выхода без маски (чтобы видеть, что вырезаешь) для холста калибровки:
