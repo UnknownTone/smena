@@ -74,8 +74,8 @@ class Scope(QFrame):
         self.mod = mod
         self.setObjectName("Instrument")
         self.setStyleSheet("#Instrument { background: transparent; border: none; }")
-        self.setToolTip("LFO · ОСЦИЛЛОГРАФ — четыре генератора; кривая над панелью — форма и фаза. "
-                        "Провод от «ВЫХ» к гнезду под любым фейдером; правый клик по гнезду — снять")
+        self.setToolTip("Четыре LFO. Кривая показывает форму и фазу каждого. Тяните провод от «ВЫХ» к гнезду под "
+                        "любым фейдером, правый клик по гнезду снимает провод.")
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -120,8 +120,8 @@ class EqScope(QFrame):
         self.eq = eq
         self.setObjectName("EqScope")
         self.setStyleSheet("#EqScope { background: transparent; border: none; }")
-        self.setToolTip("ЭКВАЛАЙЗЕР — звук, который играет SMENA (режим «файл»), и звук записи REC; "
-                        "на триггеры не влияет. Кривая — итоговая АЧХ")
+        self.setToolTip("Эквалайзер звука, который играет сама SMENA (режим «файл»), и звука записи REC. На триггеры "
+                        "не влияет. Кривая показывает, что получилось в сумме.")
 
     def response(self, n):
         lo, mid, hi = self.eq.gains
@@ -208,45 +208,78 @@ class EyeFill(QFrame):
 class StatusScope(QFrame):
     """Мини-осциллограф на крышке банка (0.2): живая волна звука сверху и бегущая строка статуса снизу,
     люминофор с послесвечением. События (REC, предупреждения) проходят один раз, в покое — статус по кругу.
-    Клик — открыть ЖУРНАЛ (сигнал clicked)."""
+    Клик — открыть ЖУРНАЛ (сигнал clicked).
+
+    0.9.2: очередь событий с приоритетом (PRIO_*: меньше — важнее); при переполнении выбрасываются младшие,
+    одинаковые срабатывания триггеров склеиваются «×5». В покое по кругу: статус, совет, описание из руководства,
+    раз в ~30 с — последнее действие с ручками."""
 
     clicked = Signal()
     SPEED = 42.0                       # px/с бегущей строки
     N = 96                             # точек волны
+    MAX_EVENTS = 12
+    PRIO_HUMAN, PRIO_WARN, PRIO_EDITOR, PRIO_TRIG, PRIO_DESC = 0, 1, 2, 3, 4
+    LAST_EVERY = 30.0                  # «последнее действие» — не чаще раза в 30 с
 
     def __init__(self):
         super().__init__()
         self.setObjectName("StatusScope")
         self.setStyleSheet("#StatusScope { background: transparent; border: none; }")
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("СТАТУС — живая волна звука и бегущая строка: фото, темп, пресет, запись, сработавшие "
-                        "триггеры, предупреждения. Клик — ЖУРНАЛ")
+        self.setToolTip("Что происходит сейчас: фото, темп, пресет, запись, предупреждения. Когда тихо — подсказки "
+                        "из руководства и последнее действие. Клик — журнал.")
         self.levels = [0.0] * self.N
         self.status = lambda: []       # → список коротких строк статуса (задаёт главное окно)
         self.tip = None                # → строка совета (задаёт главное окно)
-        self.events = []               # [(текст, вид)] — пройдут по одному разу
+        self.desc = None               # → описание функции из руководства (0.9.2)
+        self.last = None               # → «последнее: …» или None (0.9.2)
+        self.events = []               # [[текст, вид, приоритет, сколько раз]] — пройдут по одному разу
+        self._last_shown = -1e9
         self.text, self.kind, self.x = "", "info", None
         self._t = None
 
     def push(self, level):
         self.levels = self.levels[1:] + [max(0.0, min(1.0, float(level)))]
 
-    def add_event(self, text, kind="info"):
-        """kind: info — люминофор, warn — жёлтый, alarm — красный, rec — красный с точкой."""
-        if len(self.events) < 12 and (not self.events or self.events[-1][0] != text):
-            self.events.append((text, kind))
+    def add_event(self, text, kind="info", prio=None):
+        """kind: info — люминофор, warn — жёлтый, alarm — красный, rec — красный с точкой.
+        prio: PRIO_* (по умолчанию — действие человека; warn / alarm — предупреждение)."""
+        if prio is None:
+            prio = self.PRIO_WARN if kind in ("warn", "alarm") else self.PRIO_HUMAN
+        for ev in self.events:
+            if ev[0] == text:                      # уже ждёт — склеить (триггеры: «×5»)
+                ev[3] += 1
+                return
+        self.events.append([text, kind, prio, 1])
+        if len(self.events) > self.MAX_EVENTS:     # выбросить младшее (из равных — самое новое)
+            worst = max(range(len(self.events)), key=lambda i: (self.events[i][2], i))
+            self.events.pop(worst)
+
+    def _pop_event(self):
+        best = min(range(len(self.events)), key=lambda i: (self.events[i][2], i))
+        text, kind, _, n = self.events.pop(best)
+        return (f"{text} ×{n}" if n > 1 else text), kind
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.clicked.emit()
 
     def _next_text(self):
-        """События — первыми; в покое через раз: статус и совет (0.3.0, `smena/tips.py`, жёлтым)."""
+        """События — первыми (по приоритету); в покое по кругу: статус, совет (жёлтым), статус, описание из
+        руководства; раз в ~30 с — последнее действие."""
+        import time
         self._turn = getattr(self, "_turn", 0) + 1
+        now = time.monotonic()
+        last = self.last() if (self.last and not self.events and now - self._last_shown >= self.LAST_EVERY) else None
         if self.events:
-            self.text, self.kind = self.events.pop(0)
-        elif self.tip and self._turn % 2 == 0:
+            self.text, self.kind = self._pop_event()
+        elif last:
+            self._last_shown = now
+            self.text, self.kind = last, "info"
+        elif self.tip and self._turn % 4 == 2:
             self.text, self.kind = "совет: " + self.tip(), "tip"
+        elif self.desc and self._turn % 4 == 0 and (d := self.desc()):
+            self.text, self.kind = d, "info"
         else:
             items = [s for s in self.status() if s]
             self.text, self.kind = ("   ·   ".join(items) if items else "SMENA"), "info"

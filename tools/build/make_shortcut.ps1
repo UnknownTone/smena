@@ -1,4 +1,4 @@
-﻿# Ярлык «SMENA 0.3.0» с иконкой-глазом рядом с .bat (у .bat своей иконки быть не может — ставится ярлык)
+﻿# Ярлык «SMENA <версия>» с иконкой-глазом рядом с .bat (у .bat своей иконки быть не может — ставится ярлык)
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $bat = Get-ChildItem -LiteralPath $root -Filter "SMENA *.bat" | Select-Object -First 1
 $name = [IO.Path]::GetFileNameWithoutExtension($bat.Name)

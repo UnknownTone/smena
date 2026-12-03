@@ -1,4 +1,4 @@
-"""ВХОД FX в верхней полосе (0.3.0, п. 2): горизонтальный фейдер, экран с формой кривой (клик — следующая форма,
+"""RUN FX в верхней полосе (0.3.0, п. 2): горизонтальный фейдер, экран с формой кривой (клик — следующая форма,
 правый клик — предыдущая), режим КАДР / СТАРТ и гнездо LFO. Значения — `fxin`, `fxin.curve`, `fxin.mode` в Params
 (входят в пресет); сам ввод считает мастер-клок (scene/fxin.py)."""
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -92,8 +92,8 @@ class CurveScreen(QWidget):
 
     def _tip(self):
         i = int(self.p["fxin.curve"]) % len(CURVES)
-        self.setToolTip(f"ФОРМА ВВОДА — {CURVES[i]}: {CURVE_TIPS[i]}\nклик — следующая форма, правый клик — "
-                        f"предыдущая ({len(CURVES)} форм, как у кросс-фейдеров Reaper)")
+        self.setToolTip(f"Как входят эффекты: {CURVES[i]}. {CURVE_TIPS[i]}\nКлик: следующая форма, правый клик: "
+                        f"предыдущая. Всего {len(CURVES)} форм.")
 
     def set_pos(self, u, k):
         if abs(u - self.u) + abs(k - self.k) > 0.004:
@@ -138,7 +138,7 @@ class CurveScreen(QWidget):
 
 
 class FxInControl(QFrame):
-    """ВХОД FX: фейдер · экран кривой над переключателем КАДР / СТАРТ · гнездо LFO."""
+    """RUN FX: фейдер · экран кривой над переключателем КАДР / СТАРТ · гнездо LFO."""
 
     def __init__(self, params, patch=None):
         super().__init__()
@@ -181,7 +181,7 @@ class FxInControl(QFrame):
             self.mode.setChecked(m == 1)
             self.mode.blockSignals(False)
             self.mode.setText(MODES[m])
-            self.mode.setToolTip(f"РЕЖИМ ВВОДА — {MODES[m]}: {MODE_TIPS[m]}\nнажать — {MODES[1 - m]}")
+            self.mode.setToolTip(f"{MODES[m]}: {MODE_TIPS[m]}\nКлик переключает на {MODES[1 - m]}.")
 
     def tick(self, clock, mod):
         """30 Гц: точка на экране кривой и «призрак» LFO на фейдере."""

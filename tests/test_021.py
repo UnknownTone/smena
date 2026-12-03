@@ -178,8 +178,8 @@ class EditorStatusTests(unittest.TestCase):
 class SeedChainTests(unittest.TestCase):
     def test_prev_ids(self):
         import smena
-        self.assertEqual(smena.APP_ID, "SMENA-0.3.1")
-        self.assertEqual(smena.PREV_APP_IDS[:2], ("SMENA-0.3.0", "SMENA-0.2.1"))
+        self.assertEqual(smena.APP_ID, "SMENA-0.9.5")
+        self.assertEqual(smena.PREV_APP_IDS[:3], ("SMENA-0.9.3", "SMENA-0.9.2", "SMENA-0.3.1"))
 
 
 if __name__ == "__main__":

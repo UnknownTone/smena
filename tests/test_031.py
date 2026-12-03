@@ -6,7 +6,7 @@ from tests.ui_harness import pump, window
 
 class TopBarTests(unittest.TestCase):
     def test_eq_vol_fx_always_visible(self):
-        """0.3.1: EQ / VOL, FX, ВХОД FX видны при любой ширине — в узком окне переезжают во второй ряд, не прячутся."""
+        """0.3.1: EQ / VOL, FX, RUN FX видны при любой ширине — в узком окне переезжают во второй ряд, не прячутся."""
         win = window()
         for w in (1920, 1536, 1366, 1280):
             win.showNormal()

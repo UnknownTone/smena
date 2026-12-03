@@ -49,7 +49,7 @@ class PhotosTab(QWidget):
             e.editingFinished.connect(lambda k=key, e=e: self._set_path(k, e.text()))
             g.addWidget(e, row, 1)
             b = QPushButton("Выбрать…")
-            b.setToolTip(f"выбрать: {hint}")
+            b.setToolTip(f"Выбрать: {hint}")
             b.clicked.connect(lambda _=False, k=key, t=tip: self._choose_dir(k, t))
             g.addWidget(b, row, 2)
             self.edits[key] = e
@@ -60,20 +60,21 @@ class PhotosTab(QWidget):
         row = QHBoxLayout()
         row.addStretch()
         self.refresh_btn = QPushButton("Обновить")
-        self.refresh_btn.setToolTip("перечитать папку фото и кеш (если добавили или удалили фото)")
+        self.refresh_btn.setToolTip("Перечитать папку фото и кеш, если добавили или удалили фото.")
         self.refresh_btn.clicked.connect(self.rescan)
         row.addWidget(self.refresh_btn)
         self.prep = QPushButton("Подготовить фото")
-        self.prep.setToolTip("SAM 2 → отбор → LaMa для фото без кеша (готовые пропускаются)")
+        self.prep.setToolTip("Подготовить фото без кеша: нейросеть находит предметы, программа выбирает элементы, "
+                             "фон под ними дорисовывается. Около 20 с на фото, готовые пропускаются.")
         self.prep.clicked.connect(self.start_prep)
         row.addWidget(self.prep)
         self.stop_btn = QPushButton("Стоп")
-        self.stop_btn.setToolTip("остановить подготовку фото (уже готовые фото останутся в кеше)")
+        self.stop_btn.setToolTip("Остановить подготовку. Готовые фото останутся в кеше.")
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self.runner.stop)
         row.addWidget(self.stop_btn)
         ed = QPushButton("Редактор элементов")
-        ed.setToolTip("ручной выбор элементов кликами (SAM 2 по точке) и разметка для обучения модели")
+        ed.setToolTip("Поправить элементы руками и научить модель вашему вкусу.")
         ed.clicked.connect(win.open_editor)
         row.addWidget(ed)
         v.addLayout(row)
@@ -114,12 +115,12 @@ class PhotosTab(QWidget):
         for r, (name, key, is_file) in enumerate((("PYTHON", "prep_python", True), ("СКРИПТЫ", "prep_scripts", False))):
             pg.addWidget(lbl(name, "dim"), r, 0)
             e = QLineEdit(win.settings[key])
-            e.setToolTip("python окружения подготовки (.venv-prep)" if is_file else "папка tools\\prep")
+            e.setToolTip("Python окружения подготовки (.venv-prep)" if is_file else "Папка tools\\prep")
             e.editingFinished.connect(lambda k=key, e=e: self._set_prep_path(k, e.text()))
             pg.addWidget(e, r, 1)
             b = QPushButton("Выбрать…")
-            b.setToolTip("выбрать python с нейросетями (.venv-prep\\Scripts\\python.exe)" if is_file
-                         else "выбрать папку скриптов подготовки (tools\\prep)")
+            b.setToolTip("Выбрать python с нейросетями (.venv-prep\\Scripts\\python.exe)" if is_file
+                         else "Выбрать папку скриптов подготовки (tools\\prep)")
             b.clicked.connect(lambda _=False, k=key, f=is_file: self._choose_prep(k, f))
             pg.addWidget(b, r, 2)
             self.paths[key] = e
@@ -307,6 +308,9 @@ class PhotosTab(QWidget):
 
     def _progress(self, step, i, n, frac, eta):
         self.bar.setValue(int(frac * 1000))
+        if (step, i) != getattr(self, "_prog_seen", None):     # 0.9.2: по фото — в окно статуса
+            self._prog_seen = (step, i)
+            self.win.engine.log_event(f"подготовка {i}/{n} — {step}")
         self.bar.setFormat(f"{step}: {i} / {n} · {frac * 100:.0f}% · осталось ~{mmss(eta)}")
 
     def _prep_done(self, ok, text):

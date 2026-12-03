@@ -21,6 +21,7 @@ BANDS = {
     "high": (6000, 16000),
 }
 SILENCE_RMS = 2e-4
+SIDE_MAX = 4.0             # 0.9.3: стерео-ширина S/M не больше — при противофазе M ≈ 0, деление уходило в огромные числа
 HPSS_FRAMES = 31          # гармоническая часть — медиана по ~0.33 с
 LFO_WINDOW_S = 1.7        # окно пульсации внутри такта (render_demo: FR·1.7)
 
@@ -93,8 +94,9 @@ class Features:
         self.bass_flux = 0.0                   # атаки баса — для фазы доли
         self.silent = True
 
-    def process(self, x, side=None):
-        """x — моно-блок длиной HOP, side — (L−R)/2 того же блока (для стерео-ширины)."""
+    def process(self, x, side=None, level=None):
+        """x — моно-блок длиной HOP, side — (L−R)/2 того же блока (для стерео-ширины).
+        level — 0.9.3: RMS по энергии обоих каналов √((L²+R²)/2); тишина — только если тихо и по нему."""
         self.buf = np.concatenate((self.buf[len(x):], x.astype(np.float32)))
         spec = np.abs(np.fft.rfft(self.buf * self.window))
         if side is not None:
@@ -102,7 +104,7 @@ class Features:
         self._raw(spec)
 
         rms = float(np.sqrt(np.mean(self.buf[-HOP * 2:] ** 2)))
-        self.silent = rms < SILENCE_RMS
+        self.silent = max(rms, level or 0.0) < SILENCE_RMS
         self.rms = self.rms_smooth(rms)
         self.rms_db = 20.0 * math.log10(self.rms + 1e-9)
 
@@ -131,7 +133,7 @@ class Features:
             r[k] = 10 * math.log10(P[m].sum() + 1e-10)
         rms = float(np.sqrt(np.mean(self.buf ** 2)))
         r["rms"] = 20 * math.log10(rms + 1e-9)
-        r["side"] = float(np.sqrt(np.mean(self.sbuf ** 2))) / (rms + 1e-6)
+        r["side"] = min(float(np.sqrt(np.mean(self.sbuf ** 2))) / (rms + 1e-6), SIDE_MAX)
         r["centroid"] = math.log2(max((P * self.freqs).sum() / P.sum(), 1.0))
         Pm = P[self.mask_full]
         r["flat"] = math.log10(math.exp(np.log(Pm).mean()) / Pm.mean() + 1e-9)

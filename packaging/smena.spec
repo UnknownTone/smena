@@ -101,6 +101,7 @@ if MAC:
             "CFBundleVersion": VERSION,
             "LSMinimumSystemVersion": "13.0",
             "NSHighResolutionCapable": True,
+            "NSAppSleepDisabled": True,        # 0.9.5: App Nap не прореживает таймеры (рендер, вывод, REC)
             "NSMicrophoneUsageDescription": "SMENA слушает звук (вход карты или BlackHole), чтобы визуал шёл в такт музыке.",
             "LSApplicationCategoryType": "public.app-category.music",
         },

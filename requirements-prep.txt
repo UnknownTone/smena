@@ -9,4 +9,5 @@
 # 3) Остальное — этим файлом:
 #    .venv-prep\Scripts\python.exe -m pip install -r requirements-prep.txt
 simple-lama-inpainting==0.1.2
+opencv-python==4.11.0.86   # 0.9.3: явно — корпус (tools/render/tin_shell.py) и подготовка; раньше приходил с LaMa
 # iopaint   # опционально: веб-интерфейс LaMa для ручных правок

@@ -22,14 +22,50 @@ def _label(text, role, align=Qt.AlignCenter):
     return lb
 
 
+class ChannelCard(QLabel):
+    """0.9.2 (п. 13, вариант А): карточка канала рядом с ним — справа, у последних каналов — слева; 12 px,
+    3–4 строки: «№02 SWAY / Слышит … / Делает: … / что крутить». Одна на все каналы."""
+    _one = None
+
+    def __init__(self):
+        super().__init__(None, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setWordWrap(True)
+        self.setFixedWidth(270)
+        self.setStyleSheet("QLabel { background: #12140c; color: #e8e2c4; border: 1px solid #b9b78e; "
+                           "border-radius: 3px; padding: 5px 7px; font-size: 12px; }")
+
+    @classmethod
+    def show_for(cls, w, text):
+        if cls._one is None:
+            cls._one = ChannelCard()
+        c = cls._one
+        c.setText(text)
+        c.adjustSize()
+        g = w.mapToGlobal(w.rect().topRight())
+        scr = w.screen().availableGeometry() if w.screen() else None
+        x, y = g.x() + 4, g.y() + 30
+        if scr and x + c.width() > scr.right():
+            x = w.mapToGlobal(w.rect().topLeft()).x() - c.width() - 4
+        if scr and y + c.height() > scr.bottom():
+            y = scr.bottom() - c.height()
+        c.move(x, y)
+        c.show()
+
+    @classmethod
+    def hide_card(cls):
+        if cls._one is not None:
+            cls._one.hide()
+
+
 class SoundTag(QWidget):
-    """0.3.0: мелкая вертикальная подпись слева от фейдера — что канал слышит в звуке (снизу вверх)."""
+    """0.3.0: мелкая вертикальная подпись слева от фейдера — что канал слышит в звуке (снизу вверх).
+    0.9.2: короче, 11 px, кремовая."""
 
     def __init__(self, text, tip=""):
         super().__init__()
         self.text = text
-        self.f = THEME.font("engrave", 9)
-        self.setFixedWidth(12)
+        self.f = THEME.font("engrave", 11)
+        self.setFixedWidth(14)
         self.setMinimumHeight(60)
         self.setToolTip(tip)
 
@@ -37,7 +73,7 @@ class SoundTag(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
         p.setFont(self.f)
-        p.setPen(QColor("#b9b78e"))
+        p.setPen(QColor("#e8e2c4"))
         p.translate(0, self.height())
         p.rotate(-90)
         p.drawText(QRectF(0, 0, self.height(), self.width()), Qt.AlignCenter, self.text)
@@ -51,7 +87,7 @@ class TriggerChannel(QFrame):
         super().__init__()
         self.t, self.params, self.variant = trig, params, variant
         self.setFixedWidth(width)
-        self.setToolTip(trigger_tip(trig.n))                 # 0.3.0 п. 8: тексты — triggers_table
+        self.card = trigger_tip(trig.n, "card")              # 0.9.2: карточка рядом с каналом (вариант А)
         role = "engrave" if variant == "body" else ""
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
@@ -73,7 +109,7 @@ class TriggerChannel(QFrame):
         v.addLayout(row)
 
         n = trig.n
-        self.gain = Fader(*GAIN_RANGE, 100.0, 1.0, label=f"№{n} {trig.short} · СИЛА", unit="%", variant=variant,
+        self.gain = Fader(*GAIN_RANGE, 100.0, 1.0, label=f"№{n} {trig.short} · VALUE", unit="%", variant=variant,
                           marks=(0, 100, 200), hint=trigger_tip(n, "gain", head=False))
         frow = QHBoxLayout()                                # подпись «что слышит» — рядом с фейдером
         frow.setSpacing(0)
@@ -117,6 +153,15 @@ class TriggerChannel(QFrame):
         params.changed.connect(self._sync)
         self.refresh()
 
+    def event(self, e):
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.ToolTip:                  # подсказка канала — карточкой сбоку, не у курсора
+            ChannelCard.show_for(self, self.card)
+            return True
+        if e.type() in (QEvent.Leave, QEvent.Hide):
+            ChannelCard.hide_card()
+        return super().event(e)
+
     def _manual(self):
         self.lamp.flash()
         self.manual.emit(self.t.n)
@@ -140,7 +185,7 @@ class GlobalChannel(QFrame):
         super().__init__()
         self.g, self.params = g, params
         self.setFixedWidth(width)
-        self.setToolTip(f"{g.label} — {g.hint}\nпо умолчанию {g.default:g} {g.unit}")
+        self.setToolTip(f"{g.label}: {g.hint}\nПо умолчанию {g.default:g} {g.unit}.".replace(" .", "."))
         v = QVBoxLayout(self)
         v.setContentsMargins(2, 2, 2, 2)
         v.setSpacing(3)
@@ -225,11 +270,11 @@ class Plate(QFrame):
         pv.setSpacing(8)
         pv.addStretch()
         self.reset_btn = QPushButton("↺" + chr(10) + "СБРОС")
-        self.reset_btn.setToolTip("СБРОС — все каналы и глобальные фейдеры обоих банков — по умолчанию (Ctrl+Z — отмена)")
+        self.reset_btn.setToolTip("Все 20 каналов и правый банк по умолчанию. Ctrl+Z вернёт как было.")
         self.reset_btn.clicked.connect(params.reset_bank)
         self.rnd_btn = QPushButton("⚄" + chr(10) + "RND")
-        self.rnd_btn.setToolTip("RANDOM — случайный набор ручек обоих банков, каждый раз новый (в разумных пределах). "
-                                "Понравилось — SAVE. Ctrl+Z — отмена")
+        self.rnd_btn.setToolTip("Случайные положения ручек обоих банков, каждый раз новые, без крайностей. "
+                                "Понравилось: SAVE. Ctrl+Z вернёт как было.")
         self.rnd_btn.clicked.connect(params.randomize_bank)
         for b in (self.reset_btn, self.rnd_btn):
             b.setFixedSize(50, 46)

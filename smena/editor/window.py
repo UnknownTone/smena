@@ -181,6 +181,9 @@ class EditorWindow(QMainWindow):
         self.genre.addItem("—", None)
         for key, name in GENRES:
             self.genre.addItem(name, key)
+        self.genre.setToolTip("Жанр фото: архитектура, люди, природа, ч/б плёнка, ночь / неон, другое. "
+                              "Записывается с вашими отметками. Функция на доработке — модель отбора жанр пока "
+                              "не учитывает.")
         self.genre.activated.connect(self.on_genre)
         row.addWidget(self.genre, 1)
         rv.addLayout(row)
@@ -213,25 +216,21 @@ class EditorWindow(QMainWindow):
 
         rv.addWidget(lbl("СБОРКА И ОБУЧЕНИЕ", "title"))
         b1 = QPushButton("Сохранить 1 фото (LaMa) · B")
-        b1.setToolTip("сохранить это фото: вырезать отмеченные элементы в PNG и заново дорисовать фон под ними "
-                      "нейросетью LaMa (~20 с). Пока не сохранено — показ берёт старые элементы")
+        b1.setToolTip("Собрать фото для показа: вырезать элементы и дорисовать фон под ними (LaMa, около 20 с). Пока "
+                      "не собрано, показ идёт со старыми элементами.")
         b1.clicked.connect(lambda: self.build([self.stem]))
         b2 = QPushButton("Сохранить все изменённые фото")
-        b2.setToolTip("то же для всех фото набора, где вы что-то меняли и ещё не сохранили (по очереди, LaMa)")
+        b2.setToolTip("То же для всех фото, где вы что-то меняли (значки ✎ ✓ —). По очереди, около 20 с на фото.")
         b2.clicked.connect(self.build_all)
         b3 = QPushButton("Версия ИИ · M")
-        b3.setToolTip("версия ИИ: обученная модель сама отмечает, какие куски фото стоит сделать элементами. "
-                      "Это только предложение — поправьте руками и нажмите Space")
+        b3.setToolTip("Модель сама отмечает элементы на этом фото. Поправьте руками и нажмите пробел. Нарисованные и "
+                      "SAM-элементы она не трогает.")
         b3.clicked.connect(self.model_suggest)
         b4 = QPushButton("Обучить модель")
-        b4.setToolTip("ОБУЧИТЬ МОДЕЛЬ — программа учится на ваших решениях.\n"
-                      "Каждый раз, когда вы отмечаете фото (Space), запоминается, какие куски вы взяли в элементы, "
-                      "а какие нет. «Обучить» пересчитывает по всем этим отметкам простую модель: по размеру, форме, "
-                      "контрасту, цвету, положению куска она угадывает, взяли бы вы его. Нужно от 30 отметок; чем "
-                      "больше фото размечено — тем точнее.\n"
-                      "Модель — файл data/labels/model.json. Её использует «Версия ИИ» здесь и, если стоит галочка "
-                      "ниже, «Подготовить фото» для новых наборов — тогда элементы выбираются «как выбрали бы вы», "
-                      "а не по общим правилам. Под кнопкой — насколько модель угадывает на проверке")
+        b4.setToolTip("Программа учится на ваших отметках (пробел): какие элементы вы берёте, какие нет. Смотрит на "
+                      "размер, форму, контраст, цвет и место элемента. Нужно от 30 отметок, учится в фоне 10–20 "
+                      "с.\nПотом модель выбирает элементы в «Версии ИИ», а с галочкой ниже ещё и при «Подготовить "
+                      "фото». Под кнопкой написано, как часто она угадывает на ваших же фото.")
         b4.clicked.connect(self.train_model)
         for b in (b1, b2, b3, b4):
             rv.addWidget(b)
@@ -244,11 +243,9 @@ class EditorWindow(QMainWindow):
         self.bias = QSlider(Qt.Horizontal)
         self.bias.setRange(0, 100)
         self.bias.setValue(int(self.settings.v.get("prep_select_bias", 50)))
-        self.bias.setToolTip("ОТБОР — сколько кусков берёт модель («Версия ИИ» и «Подготовить фото» с галочкой).\n"
-                             "Влево — строже: меньше элементов, почти без лишнего, но часть нужного пропустит.\n"
-                             "Вправо — щедрее: почти всё нужное, но и лишнего больше (его снимать руками).\n"
-                             "Середина — как обучено (лучшее равновесие на проверке). Под ручкой — что будет "
-                             "по проверке на ваших отметках")
+        self.bias.setToolTip("Сколько элементов берёт модель. Влево: меньше элементов, почти без лишнего, но часть "
+                             "нужного пропустит. Вправо: почти всё нужное, но лишнее придётся убирать руками. "
+                             "Середина: как обучено.")
         self.bias.valueChanged.connect(self._set_bias)
         bias_row.addWidget(self.bias, 1)
         bias_row.addWidget(lbl("щедрее", "dim"))
@@ -258,7 +255,7 @@ class EditorWindow(QMainWindow):
         rv.addWidget(self.bias_info)
         self.model_info = lbl("", "dim")
         rv.addWidget(self.model_info)
-        how = lbl("Обучить модель — программа учится на ваших отметках (Space): какие куски вы берёте в элементы. "
+        how = lbl("Обучить модель — программа учится на ваших отметках (Space): какие части фото вы берёте в элементы. "
                   "Потом «Версия ИИ» и подготовка новых наборов выбирают элементы в вашем вкусе.", "dim")
         rv.addWidget(how)
         right.setFixedWidth(360)
@@ -290,20 +287,20 @@ class EditorWindow(QMainWindow):
         bar.addSpacing(10)
         bar.addWidget(lbl("ВЫДЕЛЕНИЕ", "engrave_red"))
         self.tool_group = QButtonGroup(self)
-        tools = [("sam", "✦ SAM", "SAM — клик по объекту: нейросеть сама находит контур (как раньше); клик по "
-                                 "элементу — убрать, по кандидату — сделать элементом"),
-                 ("hand", "✎ РУКА", "обвести элемент от руки — контур замкнётся сам"),
-                 ("points", "⬠ ТОЧКИ", "многоугольник: клик — точка, двойной клик — замкнуть, правый клик — отмена"),
-                 ("erase", "⌫ ЛАСТИК", "ластик: срезать лишнее с выделенного элемента (или с того, по которому "
-                                      "ведёте)"),
-                 ("horizon", "⊾ ГОРИЗ.", "выровнять горизонт: проведите линию вдоль горизонта — фото повернётся "
-                                        "и обрежется по краям"),
-                 ("rect", "▭", "фигура: прямоугольник — тянуть мышью"),
-                 ("ellipse", "◯", "фигура: эллипс — тянуть мышью"),
-                 ("tri", "△", "фигура: треугольник — тянуть мышью"),
-                 ("hband", "▬", "фигура: горизонтальная полоса на всю ширину — тянуть по высоте"),
-                 ("vband", "▮", "фигура: вертикальная полоса на всю высоту — тянуть по ширине"),
-                 ("sector", "◔", "фигура: сектор 90° — от центра тянуть к краю (направление — середина сектора)")]
+        tools = [("sam", "✦ SAM", "Клик в пустое место: нейросеть сама найдёт контур предмета. Клик по цветному "
+                                  "элементу убирает его, по серому контуру добавляет."),
+                 ("hand", "✎ РУКА", "Обвести элемент от руки. Контур замкнётся сам."),
+                 ("points", "⬠ ТОЧКИ", "Многоугольник. Клик ставит точку, двойной клик замыкает, правый клик убирает "
+                                       "последнюю точку."),
+                 ("erase", "⌫ ЛАСТИК", "Срезать лишнее с выделенного элемента или с того, по которому ведёте."),
+                 ("horizon", "⊾ ГОРИЗ.", "Проведите линию вдоль горизонта: фото повернётся и обрежется по краям. "
+                                         "Меняет сам файл, оригинал останется в «_SMENA_оригиналы»."),
+                 ("rect", "▭", "Прямоугольник. Тянуть мышью."),
+                 ("ellipse", "◯", "Эллипс. Тянуть мышью."),
+                 ("tri", "△", "Треугольник. Тянуть мышью."),
+                 ("hband", "▬", "Полоса на всю ширину. Тянуть по высоте."),
+                 ("vband", "▮", "Полоса на всю высоту. Тянуть по ширине."),
+                 ("sector", "◔", "Сектор 90°. От центра тянуть к краю: куда тянете, туда смотрит середина сектора.")]
         for k, (key, text, tip) in enumerate(tools):
             if key == "rect":
                 bar.addSpacing(10)
@@ -318,14 +315,14 @@ class EditorWindow(QMainWindow):
         self.brush.setRange(4, 120)
         self.brush.setValue(24)
         self.brush.setFixedWidth(90)
-        self.brush.setToolTip("толщина ластика, пиксели фото")
+        self.brush.setToolTip("Толщина ластика, в пикселях фото.")
         self.brush.valueChanged.connect(lambda v: setattr(self.canvas, "brush", float(v)))
         bar.addWidget(self.brush)
         self.smooth = QSlider(Qt.Horizontal)
         self.smooth.setRange(1, 20)
         self.smooth.setValue(4)
         self.smooth.setFixedWidth(70)
-        self.smooth.setToolTip("сглаживание линии от руки")
+        self.smooth.setToolTip("Сглаживание линии от руки. Правее ровнее.")
         self.smooth.valueChanged.connect(lambda v: setattr(self.canvas, "smooth", v))
         bar.addWidget(self.smooth)
         bar.addStretch()
@@ -446,7 +443,7 @@ class EditorWindow(QMainWindow):
         for i, (kind, src) in enumerate(elements_of(e), 1):
             m = self._mask(kind, src)
             if kind == "cand":
-                origin = (f"кусок #{src['n']}" if isinstance(src, dict) else "канд. " + "+".join(f"#{n}" for n in src))
+                origin = (f"рваный #{src['n']}" if isinstance(src, dict) else "канд. " + "+".join(f"#{n}" for n in src))
             else:
                 drawn = getattr(self, "drawn", {}).get((self.stem, src))
                 origin = f"{drawn} {src.replace('.png', '')}" if drawn else f"SAM {src.replace('.png', '')}"
@@ -965,10 +962,15 @@ class EditorWindow(QMainWindow):
 
         def work():
             try:
-                res["m"] = train.train()
+                res["m"] = train.train()                    # модель пишется атомарно (atomic_write)
             except Exception as e:                          # noqa: BLE001 — показать автору
                 res["e"] = e
-            self.trained.emit()
+            from shiboken6 import isValid
+            if isValid(self):                               # 0.9.3: редактор закрыли, пока шло обучение
+                try:
+                    self.trained.emit()
+                except RuntimeError:
+                    pass
         self.trained.connect(lambda: self._trained(res), Qt.SingleShotConnection)
         threading.Thread(target=work, daemon=True).start()
 

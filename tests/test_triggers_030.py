@@ -112,7 +112,7 @@ class ActionTests(unittest.TestCase):
             self.skipTest("нужно фото с 6+ элементами")
         c.goto(c.master.index)
         c.beat = math.floor(c.beat) + 0.1
-        c.fx_in, c.effect = 1.0, 1.0                 # ВХОД FX и ОРИГИНАЛ — без ослабления
+        c.fx_in, c.effect = 1.0, 1.0                 # RUN FX и ОРИГИНАЛ — без ослабления
         for e in c.master.elements:
             e.diffuse = 0.0
             e.flick_in = False

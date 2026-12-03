@@ -87,6 +87,17 @@ def main():
         return ctx.info.get("GL_RENDERER", "")
     want("OpenGL 3.3 и шейдеры", gl)
 
+    def gpus():                                    # 0.9.2: видеокарты (DXGI) и какая рисует
+        from smena import gpu
+        import moderngl
+        ads = gpu.adapters()
+        print("  ..   видеокарты: " + ("; ".join(a.text() for a in ads) or "DXGI не ответил"))
+        ctx = moderngl.create_standalone_context(require=330)
+        st = gpu.diagnose(ctx.info.get("GL_RENDERER", ""), ctx.info.get("GL_VENDOR", ""), ads)
+        bat = gpu.on_battery()
+        return (st.name or "—") + (" — есть мощнее: " + st.strong.name if st.weak else "") +             (", от батареи" if bat else "")
+    want("рисует", gpus)
+
     want("звук (soundcard)", lambda: importlib.import_module("soundcard") and "")
     want("корпус (OpenCV)", lambda: importlib.import_module("cv2").__version__)
 

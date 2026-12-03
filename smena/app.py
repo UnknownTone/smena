@@ -66,6 +66,10 @@ def fit_screen(app, settings):
 def main():
     setup_logging()
     sys.excepthook = excepthook
+    from smena import qtlog
+    qtlog.install()                                        # 0.9.3: сообщения Qt — в журнал («qt:»)
+    from smena import perfmon
+    perfmon.install(LOG_DIR)                               # 0.9.5: perf.log и учёт GL-ресурсов — до первого контекста
     log.info("SMENA %s, Python %s", VERSION, sys.version.split()[0])
 
     settings = Settings()
@@ -82,6 +86,8 @@ def main():
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)   # один контекст на превью и окно вывода
     app = QApplication(sys.argv)
     app.setApplicationName("SMENA")
+    from smena import macos
+    macos.keep_awake()                                     # 0.9.5: macOS — App Nap не прореживает рендер и вывод
     app.setApplicationVersion(VERSION)
     icon = ROOT / "packaging" / "icons" / "smena_eye.png"
     if icon.is_file():

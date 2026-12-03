@@ -33,7 +33,7 @@ def describe(w):
 
 
 def has_tip(w):
-    if w.toolTip().strip():
+    if w.toolTip().strip() or w.property("no_tip"):     # no_tip — подпись говорит сама (таблица А 0.9.2)
         return True
     hint = getattr(w, "hint", "")                # Fader / Knob: подсказка в hint (рисуется своим всплывающим окном)
     return bool(isinstance(hint, str) and hint.strip())

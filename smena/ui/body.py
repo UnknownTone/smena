@@ -21,6 +21,7 @@ from smena.ui.theme import THEME
 log = logging.getLogger("smena.body")
 SHELL_DIR = DATA_DIR / "shell"
 SHELL_SCRIPT = ROOT / "tools" / "render" / "tin_shell.py"
+_CV = {}                       # 0.9.3: python корпуса → есть ли OpenCV (проверка раз за запуск)
 
 RUST_DARK = QColor("#3a1d0c")
 RUST = QColor("#7d4320")
@@ -126,11 +127,45 @@ class TinBody(QWidget):
         self._want = (sig, rects, self.width(), self.height())
         self._timer.start()
 
+    def _cv_check(self):
+        """0.9.3: есть ли OpenCV у python корпуса — один раз за запуск, в фоне. None — проверка идёт / не начата."""
+        prog, args = script_cmd(self.prep_python, SHELL_SCRIPT, [], light=True)
+        # сборка: корпус рисует само приложение (cv2 внутри); prep_python может совпадать с самим приложением —
+        # тогда «SMENA -c import cv2» открыло бы второе окно
+        if args[:1] == ["--run-script"] or prog != str(self.prep_python):
+            return True
+        key = str(self.prep_python)
+        if key in _CV:
+            return _CV[key]
+        _CV[key] = None
+        p = QProcess(self)
+        p.setProcessChannelMode(QProcess.MergedChannels)
+
+        def done(code, _st, p=p):
+            from shiboken6 import isValid
+            if not isValid(self) or not isValid(p):
+                return
+            ok = code == 0
+            _CV[key] = ok
+            if not ok:
+                err = bytes(p.readAll()).decode("utf-8", "replace").strip().splitlines()[-1:] or [f"код {code}"]
+                log.warning("корпус: в .venv-prep нет OpenCV — простая текстура; поставить opencv-python "
+                            "(%s)", err[0])
+            self._proc = None
+            if ok and self._want:
+                self._timer.start()
+        p.finished.connect(done)
+        self._proc = p
+        p.start(prog, ["-c", "import cv2"])
+        return None
+
     def _render_shell(self):
         if not self._want or not shell_available(self.prep_python) or not SHELL_SCRIPT.is_file():
             return
         if self._proc is not None:                       # рендер уже идёт — повторим после него
             self._timer.start()
+            return
+        if not self._cv_check():                         # 0.9.3: нет OpenCV — простая текстура, без повторов
             return
         sig, rects, W, H = self._want
         self._want = None
@@ -139,11 +174,25 @@ class TinBody(QWidget):
         rj.write_text(json.dumps({"rects": rects}), encoding="utf-8")
         out = SHELL_DIR / f"{sig}.png"
         proc = QProcess(self)
-        proc.finished.connect(lambda code, _st, out=out, rj=rj: self._shell_done(code, out, rj))
+        proc.finished.connect(lambda code, _st, out=out, rj=rj, proc=proc: self._shell_done(code, out, rj, proc))
         self._proc = proc
         proc.start(*script_cmd(self.prep_python, SHELL_SCRIPT, ["shell", W, H, rj, out], light=True))
 
-    def _shell_done(self, code, out, rj):
+    def stop(self):
+        """0.9.3: закрытие окна — процесс корпуса убить и дождаться (иначе «QProcess: Destroyed while process…»)."""
+        self._timer.stop()
+        self._want = None
+        p, self._proc = self._proc, None
+        if p is not None:
+            p.blockSignals(True)                 # _shell_done не нужен — окно закрывается
+            p.kill()
+            p.waitForFinished(1000)
+
+    def _shell_done(self, code, out, rj, proc=None):
+        from shiboken6 import isValid
+        if not isValid(self):                  # окно закрыли раньше, чем дорисовался корпус
+            rj.unlink(missing_ok=True)
+            return
         self._proc = None
         rj.unlink(missing_ok=True)
         if code == 0 and out.is_file():
@@ -155,7 +204,11 @@ class TinBody(QWidget):
                 self._shell_key = key
                 self.update()
         else:
-            log.warning("корпус не отрисован (код %s)", code)
+            err = ""
+            if proc is not None:                         # 0.9.3: причина — последние строки stderr
+                lines = bytes(proc.readAllStandardError()).decode("utf-8", "replace").strip().splitlines()
+                err = " | ".join(lines[-3:])
+            log.warning("корпус не отрисован (код %s)%s", code, f": {err}" if err else "")
         if self._want:
             self._timer.start()
 
@@ -224,7 +277,7 @@ class Lid(QWidget):
         self.open = False
         self.setFixedHeight(54)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("крышка левого фейдербанка (триггеры 01–20) — нажмите, чтобы открыть / закрыть (клавиша B)")
+        self.setToolTip("Крышка банка триггеров 01–20. Клик или клавиша B открывает и закрывает.")
         logo = THEME.textures.get("logo")
         self.logo = QPixmap(str(THEME.dir / logo)) if logo else QPixmap()
         family = next((f for f in BLOCK_FONTS if QFont(f).exactMatch()), BLOCK_FONTS[-1])

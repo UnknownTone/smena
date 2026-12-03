@@ -1,7 +1,7 @@
 """Значения фейдеров, пресеты и таблицы триггеров.
 
 Ключи: `t{n}.on`, `t{n}.gain`, `t{n}.sens` — каналы триггеров (ТАБЛИЦА ТРИГГЕРОВ); GLOBALS — глобальные фейдеры
-банка; SCENE_FADERS — вкладка ФЕЙДЕРЫ; `lfo{i}.*` и `lfo.wires` — генераторы и провода; `ov.*` — верхнее фото.
+банка; SCENE_FADERS — вкладка ФЕЙДЕРЫ; `lfo{i}.*` и `lfo.wires` — генераторы и провода; `ov.*` — ТИТРЫ (бывш. верхнее фото).
 
 Хранятся раздельно (так удобнее собирать пресеты разным людям):
   пресет  — все ручки, кроме каналов триггеров (0.2: и ЗАДЕРЖКА, и блок "sound" — EQ, громкость, темп):
@@ -35,18 +35,20 @@ DEFAULTS.update({"lfo.wires": [], "ov.on": False, "ov.file": "",
                  "img.smooth": False,      # ОБРАЗ: резко (сразу) / плавно (со следующего фото, мягко)
                  "img.alpha": False,       # ОБРАЗ: прозрачность элементов при СИЛЕ ЭФФ. / ОРИГИНАЛЕ (выкл — целиком)
                  "tr.on": True,            # МОРФИНГ: выкл — смена кадров как в первых версиях
-                 "fxin.curve": 3,          # 0.3.0 ВХОД FX: форма кривой (scene/fxin.CURVES), по умолчанию S
+                 "tr.rev": False,          # 0.9.2 ИНВЕРСИЯ: показ от последнего фото к первому
+                 "fxin.curve": 3,          # 0.3.0 RUN FX: форма кривой (scene/fxin.CURVES), по умолчанию S
                  "fxin.mode": 1})          # … 0 — на каждом кадре, 1 — один раз после ▶
 
 TRIGGER_KEYS = [k for k in DEFAULTS if k.startswith("t") and k[1:2].isdigit()]
-# в пресет не входят: каналы триггеров (свой файл), включение верхнего фото (действие).
+# в пресет не входят: каналы триггеров (свой файл). 0.9.2: ВКЛ ТИТРОВ (ov.on) — в пресете (решение автора).
 # 0.2: ЗАДЕРЖКА (sync_ms) тоже в пресете — «SAVE сохраняет все ручки»; в старых пресетах её нет — тогда не трогаем.
-PRESET_KEYS = [k for k in DEFAULTS if k not in TRIGGER_KEYS and k != "ov.on"]
+PRESET_KEYS = [k for k in DEFAULTS if k not in TRIGGER_KEYS]
 OPTIONAL_KEYS = {"sync_ms"}         # нет в файле пресета — оставить как есть (а не ставить по умолчанию)
 RESET_KEYS = [k for k in PRESET_KEYS if k != "sync_ms"]   # СБРОС не трогает задержку машины
 BANK_KEYS = TRIGGER_KEYS + [g.key for g in GLOBALS if g.key != "sync_ms"]
 # вкладка ФЕЙДЕРЫ: фейдеры сцены, тоглы, LFO и провода, верхнее фото (кроме включения)
-SCENE_KEYS = [g.key for g in SCENE_FADERS] + ["img.smooth", "img.alpha", "tr.on", "lfo.wires", "ov.file"] + \
+SCENE_KEYS = [g.key for g in SCENE_FADERS] + ["img.smooth", "img.alpha", "tr.on", "tr.rev", "lfo.wires",
+                                              "ov.file"] + \
     [k for k in DEFAULTS if k.startswith("lfo") and k != "lfo.wires"]
 EFFECT_KEYS = [k for k in DEFAULTS if k.startswith("fx.")]    # вкладка ЭФФЕКТЫ
 FACTORY_DIR = Path(__file__).resolve().parent.parent / "data" / "presets"

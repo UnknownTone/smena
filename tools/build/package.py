@@ -2,7 +2,7 @@ r"""Упаковка готовой сборки PyInstaller в файл для 
   Windows: Inno Setup → SMENA_Setup-<версия>.exe   (ISCC из Program Files или из PATH)
   macOS:   SMENA-<версия>-mac-arm64.dmg (SMENA.app + ярлык «Программы», hdiutil)
 
-  Windows, лёгкая портативная (0.3.0): SMENA-<версия>-win-x64.zip — папка SMENA + NVIDIA.cmd + ПРОЧТИ.txt
+  Windows, лёгкая портативная (0.3.0): SMENA-<версия>-win-x64.zip — папка SMENA + GPU.cmd + ПРОЧТИ.txt
 
 Запуск: python tools/build/package.py [папка dist] [--zip]   (по умолчанию build/dist; --zip — без Inno Setup)
 """

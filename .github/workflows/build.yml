@@ -12,11 +12,6 @@ on:
         type: choice
         options: [all, windows, macos]
         default: all
-      mac_runner:
-        description: "раннер macOS"
-        type: choice
-        options: [macos-14, macos-15, macos-latest, macos-13]
-        default: macos-14
 
 permissions:
   contents: write
@@ -60,10 +55,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/out/*.exe
+          prerelease: ${{ contains(github.ref_name, '-') }}   # метка вида v0.9.3-pre → pre-release
 
   macos:
     if: github.event_name != 'workflow_dispatch' || inputs.target != 'windows'
-    runs-on: ${{ inputs.mac_runner || 'macos-14' }}      # Apple Silicon (arm64); macos-13 — Intel
+    runs-on: macos-latest      # Apple Silicon (arm64)
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
@@ -100,7 +96,8 @@ jobs:
         continue-on-error: true      # на сборочной машине может не быть OpenGL
         env:
           SMENA_SMOKE: "10"
-        run: ./build/dist/SMENA.app/Contents/MacOS/SMENA; tail -n 20 ~/Library/Application\ Support/SMENA/logs/smena.log
+        # папка данных — SMENA-<версия> (APP_ID), поэтому журнал ищем по маске
+        run: ./build/dist/SMENA.app/Contents/MacOS/SMENA; tail -n 20 ~/Library/Application\ Support/SMENA-*/logs/smena.log
       - name: Упаковка .dmg
         run: python tools/build/package.py
       - uses: actions/upload-artifact@v4
@@ -112,3 +109,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/out/*.dmg
+          prerelease: ${{ contains(github.ref_name, '-') }}   # метка вида v0.9.3-pre → pre-release
