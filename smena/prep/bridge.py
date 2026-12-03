@@ -76,11 +76,14 @@ class PrepRunner(QObject):
         self.line.emit(f"подготовка: {len(missing)} фото → {cache}")
         self._run_step()
 
-    def stop(self):
+    def stop(self, wait=False):
         if self.proc:
             self._stopped = True
             self.line.emit("остановлено — готовые фото сохранены, продолжить можно позже")
-            self.proc.kill()
+            p = self.proc
+            p.kill()
+            if wait:                                 # 0.9.3: закрытие программы — дождаться, процесс не бросать
+                p.waitForFinished(2000)
 
     # ------------------------------------------------------------------ шаги
     def _run_step(self):

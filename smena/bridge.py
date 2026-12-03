@@ -51,6 +51,8 @@ def describe():
                 item["values"] = {i: n for i, n in enumerate(TRANSITIONS)}
         elif isinstance(d, bool):
             item = {"key": k, "type": "bool", "default": d}
+            if k == "tr.rev":
+                item["hint"] = "ИНВЕРСИЯ: показ от последнего фото к первому (порядок «по папке» и «туда-обратно»)"
         elif k.startswith("lfo") and k != "lfo.wires":
             item = {"key": k, "type": "number" if not k.endswith(".sync") else "bool", "default": d,
                     "hint": "LFO: wave 0 синус · 1 треугольник · 2 пила · 3 меандр · 4 S&H; rate — скорость; "

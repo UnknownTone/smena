@@ -151,6 +151,51 @@ def _eye_paint(self, p, w, h):
 Hud._paint_eye = _eye_paint
 
 
+class SideTab(QWidget):
+    """0.9.2: тонкий жёлтый язычок у левого края видоискателя — «ТИТРЫ ▸» (закрыто) / «ТИТРЫ ◂» (открыто)."""
+
+    def __init__(self, text, on_click, parent=None):
+        super().__init__(parent)
+        self.text, self.on_click, self.open = text, on_click, False
+        self.setFixedWidth(18)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def set_open(self, on):
+        self.open = on
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.on_click()
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QColor, QFont, QPainter
+        from smena.ui.theme import THEME
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        h = min(self.height(), 130)
+        y0 = (self.height() - h) / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(213, 226, 43, 210 if self.underMouse() else 170))
+        p.drawRoundedRect(1, int(y0), self.width() - 2, int(h), 3, 3)
+        f = THEME.font("engrave", 10, bold=True)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 2)
+        p.setFont(f)
+        p.setPen(QColor("#0b0a05"))
+        p.translate(self.width() / 2, y0 + h / 2)
+        p.rotate(-90)
+        from PySide6.QtCore import QRectF
+        p.drawText(QRectF(-h / 2, -self.width() / 2, h, self.width()), Qt.AlignCenter,
+                   self.text + (" ◂" if self.open else " ▸"))
+        p.end()
+
+    def enterEvent(self, e):
+        self.update()
+
+    def leaveEvent(self, e):
+        self.update()
+
+
 class Viewfinder(QWidget):
     """Рамка видоискателя с превью в пропорциях вывода; HUD поверх превью."""
 
@@ -161,13 +206,26 @@ class Viewfinder(QWidget):
         self.gl = GLPreview(clock, loader, size, self)
         self.hud = Hud(self)
         self.aspect = size[0] / size[1]
-        self.side = None                 # панель слева от картинки (ВЕРХНЕЕ ФОТО) — в чёрной полосе
+        self.side = None                 # панель слева от картинки (ТИТРЫ) — в чёрной полосе, под катом
+        self.side_open = False           # 0.9.2: панель закрыта — виден только язычок «ТИТРЫ ▸»
+        self.side_tab = None
         self.setMinimumSize(480, 280)
 
-    def set_side(self, w, width=104):
-        self.side, self.side_w = w, width
+    def set_side(self, w, width=104, tab=None, open_=False):
+        """Панель слева; tab — язычок у левого края (клик — открыть / закрыть)."""
+        self.side, self.side_w, self.side_tab = w, width, tab
         w.setParent(self)
-        w.show()
+        if tab is not None:
+            tab.setParent(self)
+            tab.show()
+        self.set_side_open(open_)
+
+    def set_side_open(self, on):
+        self.side_open = bool(on)
+        if self.side is not None:
+            self.side.setVisible(self.side_open)
+        if self.side_tab is not None:
+            self.side_tab.set_open(self.side_open)
         self.resizeEvent(None)
 
     def set_render_size(self, size):
@@ -176,9 +234,12 @@ class Viewfinder(QWidget):
         self.resizeEvent(None)
 
     def resizeEvent(self, e):
-        left = self.side_w if self.side else 0
-        if self.side:
-            self.side.setGeometry(4, 4, self.side_w, self.height() - 8)
+        tab_w = self.side_tab.width() if self.side_tab is not None else 0
+        left = tab_w + (self.side_w if (self.side and self.side_open) else 0)
+        if self.side_tab is not None:
+            self.side_tab.setGeometry(4, 4, tab_w, self.height() - 8)
+        if self.side and self.side_open:
+            self.side.setGeometry(4 + tab_w, 4, self.side_w, self.height() - 8)
         w, h = self.width() - 12 - left, self.height() - 12
         if w / max(h, 1) > self.aspect:
             gw, gh = int(h * self.aspect), h

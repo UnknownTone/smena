@@ -1,6 +1,8 @@
 """Шторка перед первым выводом: при первом открытии вкладки ВЫВОД (за запуск) видоискатель слева направо
 закрывает металлическая рольставня — еле заметный знак «!» в треугольнике и правила подключения полустёртым
 трафаретом. Микрокнопка «руководство смены» открывает руководство; клик по шторке — убрать (уезжает обратно).
+0.9.2: рисунок готовится один раз (при запуске, когда окно уже на экране) и хранится, пока не изменится размер;
+шторка едет готовой картинкой (окно сдвигается целиком, 0,35 с, OutQuart); под текстом — глаз SMENA, еле видно.
 """
 import random
 
@@ -86,30 +88,43 @@ class Shutter(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("щёлкните по шторке, чтобы поднять её")
+        self.setToolTip("Клик поднимает шторку.")
         self._pm = None
         self.setMouseTracking(True)
         self.btn = QPushButton("руководство смены ↗", self)
-        self.btn.setToolTip("открыть руководство SMENA в браузере")
+        self.btn.setToolTip("Открыть руководство SMENA в браузере.")
         self.btn.setCursor(Qt.PointingHandCursor)
         self.btn.setStyleSheet("QPushButton { color: #cfc9b0; background: rgba(0,0,0,90); border: 1px solid #6b6656;"
                                " border-radius: 2px; padding: 1px 6px; font-size: 10px; }"
                                "QPushButton:hover { border-color: #e2c21e; color: #e2c21e; }")
         self.btn.clicked.connect(self.open_manual)
         self.anim = QPropertyAnimation(self, b"geometry", self)
-        self.anim.setDuration(900)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.setDuration(350)                        # 0.9.2: было 0,9 с
+        self.anim.setEasingCurve(QEasingCurve.OutQuart)
         self.hide()
+
+    def prerender(self):
+        """0.9.2: нарисовать шторку заранее (вызывает окно после запуска) — открытие без задержки."""
+        full = self.parent().rect()
+        if full.width() > 10 and full.height() > 10:
+            self._ensure(full)
+
+    def _ensure(self, full):
+        ax = self.axis(full.width())
+        if self._pm is None or self._pm.size() != full.size() or getattr(self, "_pm_axis", None) != ax:
+            self._pm = self._render(full.width(), full.height())
+            self._pm_axis = ax
 
     # ------------------------------------------------------------- показ
     def slide_in(self):
         r = self.parent().rect()
-        self._pm = None
-        self.setGeometry(QRect(r.left(), r.top(), 0, r.height()))
+        self._ensure(r)
+        hidden = QRect(r.left() - r.width(), r.top(), r.width(), r.height())
+        self.setGeometry(hidden)
         self.show()
         self.raise_()
         self.anim.stop()
-        self.anim.setStartValue(QRect(r.left(), r.top(), 0, r.height()))
+        self.anim.setStartValue(hidden)
         self.anim.setEndValue(r)
         self.anim.start()
 
@@ -117,7 +132,7 @@ class Shutter(QWidget):
         r = self.geometry()
         self.anim.stop()
         self.anim.setStartValue(r)
-        self.anim.setEndValue(QRect(r.left(), r.top(), 0, r.height()))
+        self.anim.setEndValue(QRect(-r.width(), r.top(), r.width(), r.height()))
         self.anim.finished.connect(self._gone, Qt.SingleShotConnection)
         self.anim.start()
 
@@ -127,7 +142,7 @@ class Shutter(QWidget):
 
     def _on_sleeve(self, pos):
         r = getattr(self, "_sleeve", None)
-        return r is not None and self.width() >= self.parent().width() - 4 and r.contains(pos)
+        return r is not None and self.x() >= -4 and r.contains(pos)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -138,8 +153,8 @@ class Shutter(QWidget):
 
     def mouseMoveEvent(self, e):
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("конверт — открыть руководство смены" if self._on_sleeve(e.position()) else
-                        "щёлкните по шторке, чтобы поднять её")
+        self.setToolTip("Конверт: открыть руководство." if self._on_sleeve(e.position()) else
+                        "Клик поднимает шторку.")
 
     def resizeEvent(self, e):
         full = self.parent().rect()
@@ -197,6 +212,7 @@ class Shutter(QWidget):
             g.setColorAt(0, QColor(130, 64, 24, rng.randint(60, 130)))
             g.setColorAt(1, QColor(130, 64, 24, 0))
             p.fillRect(QRectF(x, 0, rng.uniform(2, 7), L), g)
+        self._paint_logo(p, W, H)                         # 0.9.2: глаз SMENA, 8 % — под текстом
         # знак: треугольник с «!» — жёлтая краска; 0.2.1 (выбор автора) — в левом верхнем углу, с длинной падающей
         # тенью по ламелям и мягким ореолом, чтобы смотрелся объёмной табличкой
         a = slat * 1.15
@@ -245,6 +261,21 @@ class Shutter(QWidget):
         p.drawRoundedRect(QRectF(W - 14, H * 0.42, 10, H * 0.16), 3, 3)
         p.end()
         return QPixmap.fromImage(img)
+
+    @staticmethod
+    def _paint_logo(p, W, H):
+        """Глаз SMENA по центру, еле видно (8 %)."""
+        src = ROOT / "packaging" / "icons" / "smena_eye.png"
+        if not src.is_file() and THEME.textures.get("eye"):
+            src = THEME.dir / THEME.textures["eye"]
+        pm = QPixmap(str(src))
+        if pm.isNull():
+            return
+        pm = pm.scaled(int(W * 0.5), int(H * 0.6), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        p.save()
+        p.setOpacity(0.08)
+        p.drawPixmap(int((W - pm.width()) / 2), int((H - pm.height()) / 2), pm)
+        p.restore()
 
     def _paint_sleeve(self, p, W, slat, rng):
         """Прозрачный полиэтиленовый конверт, прихваченный скотчем: внутри карточка «РУКОВОДСТВО СМЕНЫ ↗».
@@ -357,12 +388,8 @@ class Shutter(QWidget):
 
     def paintEvent(self, _):
         full = self.parent().rect()
-        ax = self.axis(full.width())
-        if self._pm is None or self._pm.size() != full.size() or getattr(self, "_pm_axis", None) != ax:
-            self._pm = self._render(full.width(), full.height())
-            self._pm_axis = ax
+        self._ensure(full)
         p = QPainter(self)
-        # шторка выезжает слева: видна правая часть рисунка, прижатая к правому краю шторки
-        p.drawPixmap(0, 0, self._pm, full.width() - self.width(), 0, self.width(), full.height())
+        p.drawPixmap(0, 0, self._pm)                     # 0.9.2: окно шторки едет целиком — рисунок не режется
         p.fillRect(QRectF(self.width() - 3, 0, 3, self.height()), QColor(0, 0, 0, 160))   # торец
         p.end()

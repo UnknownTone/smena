@@ -26,6 +26,13 @@ def window():
     """Одно окно на весь прогон (создание дорогое)."""
     global _WIN
     if _WIN is None:
+        _WIN = make_window()
+    return _WIN
+
+
+def make_window():
+    """Новое окно SMENA за краем экрана (0.9.3: тесты закрытия — своё окно, общее не трогать)."""
+    if True:
         a = app()
         from smena.audio.capture import AudioEngine
         from smena.audio.triggers import Triggers
@@ -35,17 +42,19 @@ def window():
         from smena.ui.theme import THEME
         s = Settings()
         s.save = lambda: None
+        s.v.setdefault("quality", "full")   # 0.9.2: без замера видеокарты при первом запуске
         THEME.load(a, s["theme"])
         p = Params()
         Params.install_factory()
+        p.set("fxin.mode", 0)     # 0.9.2: тесты кадра — без «чистого старта» (его тесты ставят СТАРТ сами)
         eng = AudioEngine()
         eng.triggers = Triggers(eng, p)
-        _WIN = MainWindow(a, s, eng, p)
-        _WIN.move(-2400, 40)
-        _WIN.show()
+        win = MainWindow(a, s, eng, p)
+        win.move(-2400, 40)
+        win.show()
         for _ in range(30):
             a.processEvents()
-    return _WIN
+    return win
 
 
 def pump(n=10):

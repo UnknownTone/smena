@@ -20,6 +20,8 @@ from smena.audio.capture import NO_WINDOW, SR, ffmpeg_exe
 
 log = logging.getLogger("smena.rec")
 FPS = 30
+CHECK_S = 1.0                     # 0.9.3: раз в столько секунд — жив ли ffmpeg
+DROP_LOG_S = 10.0                 # 0.9.3: пропуски кадров — в журнал не чаще
 _enc = None
 
 # аппаратные кодеки по порядку: NVIDIA (Windows), Apple VideoToolbox (macOS); иначе — x264 на процессоре
@@ -70,26 +72,35 @@ class Recorder:
         self._thread = None
         self._wav = None
         self._wav_lock = threading.Lock()
+        self._limiter = None              # 0.9.2: мягкий ограничитель звука записи (новый на каждую запись)
         self.size = None
         self.error = None
+        self.dropped = 0                  # 0.9.3: кадры, которые не влезли в очередь (диск не успевает)
+        self._dropped_logged = 0
+        self._drop_t = 0.0
+        self._check_t = 0.0
+        self._proc = None
+        self._err_file = None
+        self._mux = None
 
     # ------------------------------------------------------------- старт / стоп
     def start(self, size):
         if self.active:
             return
+        self._limiter = None
         d = rec_dir()
         d.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         self.path = d / f"SMENA_{stamp}.mp4"
         self._video = d / f".SMENA_{stamp}_video.mp4"
         self._audio = d / f".SMENA_{stamp}_audio.wav"
+        self._errlog = d / f".SMENA_{stamp}_ffmpeg.log"     # 0.9.3: stderr ffmpeg — причина отказа
         self.size = tuple(size)
         w, h = self.size
         enc = encoder()
+        self._err_file = open(self._errlog, "wb")
         self._proc = subprocess.Popen(
-            [ffmpeg_exe(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-             "-r", str(FPS), "-i", "-", "-vf", "vflip", *enc, "-pix_fmt", "yuv420p", str(self._video)],
-            stdin=subprocess.PIPE, creationflags=NO_WINDOW)
+            self._video_cmd(w, h, enc), stdin=subprocess.PIPE, stderr=self._err_file, creationflags=NO_WINDOW)
         with self._wav_lock:
             self._wav = wave.open(str(self._audio), "wb")
             self._wav.setnchannels(2)
@@ -98,27 +109,109 @@ class Recorder:
         self._q = queue.Queue(maxsize=12)
         self._thread = threading.Thread(target=self._writer, name="rec", daemon=True)
         self._thread.start()
-        self.t0 = self._next_t = time.perf_counter()
+        self.t0 = self._next_t = self._check_t = self._drop_t = time.perf_counter()
         self.frames = 0
+        self.dropped = self._dropped_logged = 0
         self.error = None
         self.active = True
         self.log_event(f"REC: запись → {self.path.name}")
+
+    def _video_cmd(self, w, h, enc):
+        return [ffmpeg_exe(), "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+                "-r", str(FPS), "-i", "-", "-vf", "vflip", *enc, "-pix_fmt", "yuv420p", str(self._video)]
+
+    def _end_writer(self):
+        """0.9.3: знак конца без ожидания — очередь могла встать (ffmpeg умер, поток записи вышел)."""
+        try:
+            self._q.put_nowait(None)
+        except queue.Full:
+            try:
+                while True:
+                    self._q.get_nowait()
+            except queue.Empty:
+                pass
+            self._q.put_nowait(None)
+
+    def _close_wav(self):
+        with self._wav_lock:
+            if self._wav:
+                self._wav.close()
+            self._wav = None
 
     def stop(self):
         if not self.active:
             return
         self.active = False
-        with self._wav_lock:
-            self._wav.close()
-            self._wav = None
-        self._q.put(None)
-        threading.Thread(target=self._finish, name="rec-mux", daemon=True).start()
+        self._close_wav()
+        self._end_writer()
+        self._mux = threading.Thread(target=self._finish, name="rec-mux", daemon=True)
+        self._mux.start()
+
+    @property
+    def muxing(self):
+        """Идёт склейка после ■ REC (закрытие программы ждёт её — п. 3)."""
+        return bool(self._mux and self._mux.is_alive())
+
+    def wait_mux(self, timeout):
+        if self._mux:
+            self._mux.join(timeout)
+        return not self.muxing
+
+    def _err_tail(self, n=300):
+        """Последние строки stderr ffmpeg (файл рядом с частями)."""
+        try:
+            if self._err_file:
+                self._err_file.flush()
+            t = self._errlog.read_bytes()[-n:].decode("utf-8", "replace").strip()
+            return " ".join(t.split())
+        except Exception:                                          # noqa: BLE001
+            return ""
+
+    def _close_err(self):
+        if self._err_file:
+            try:
+                self._err_file.close()
+            except Exception:                                      # noqa: BLE001
+                pass
+            self._err_file = None
+
+    def check(self, now=None):
+        """0.9.3: жив ли ffmpeg и поток записи; умер — запись остановить, причину в журнал. True — всё в порядке."""
+        if not self.active:
+            return True
+        now = time.perf_counter() if now is None else now
+        if self.dropped - self._dropped_logged and now - self._drop_t >= DROP_LOG_S:
+            self._drop_t = now
+            self.log_event(f"⚠ REC: диск не успевает — пропущено {self.dropped - self._dropped_logged} кадров")
+            self._dropped_logged = self.dropped
+        code = self._proc.poll() if self._proc else None
+        if code is None and not self.error:
+            return True
+        self.active = False
+        self._close_wav()
+        self._end_writer()
+        try:
+            self._proc.kill()
+        except Exception:                                          # noqa: BLE001
+            pass
+        why = self._err_tail() or self.error or f"код {code}"
+        self.error = why
+        self._close_err()
+        log.error("ffmpeg записи остановился: %s", why)
+        self.log_event(f"⚠ REC: ffmpeg остановился — {why[:160]}. Части записи остались в {self._video.parent}")
+        return False
 
     def _finish(self):
         self._thread.join(timeout=30)
         try:
-            self._proc.stdin.close()
-            self._proc.wait(timeout=60)
+            try:
+                self._proc.stdin.close()
+            except OSError:                                        # ffmpeg уже закрыл канал — разберёмся по коду
+                pass
+            code = self._proc.wait(timeout=60)
+            self._close_err()
+            if code != 0:
+                raise RuntimeError(f"ffmpeg видео: код {code}. {self._err_tail()}")
             r = subprocess.run([ffmpeg_exe(), "-v", "error", "-y", "-i", str(self._video), "-i", str(self._audio),
                                 "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-shortest", "-movflags", "+faststart",
                                 str(self.path)], capture_output=True, creationflags=NO_WINDOW, timeout=600)
@@ -126,8 +219,11 @@ class Recorder:
                 raise RuntimeError(r.stderr.decode("utf-8", "replace")[-400:])
             self._video.unlink(missing_ok=True)
             self._audio.unlink(missing_ok=True)
-            self.log_event(f"REC: сохранено {self.path} ({self.frames / FPS:.0f} с)")
+            self._errlog.unlink(missing_ok=True)
+            skip = f", пропущено {self.dropped} кадров" if self.dropped else ""
+            self.log_event(f"REC: сохранено {self.path} ({self.frames / FPS:.0f} с{skip})")
         except Exception as e:
+            self._close_err()
             self.error = str(e)
             log.exception("запись не склеена")
             self.log_event(f"REC: ошибка склейки — части остались в {self._video.parent}")
@@ -139,6 +235,10 @@ class Recorder:
             if self._pbo:
                 self.release()
             return
+        if now - self._check_t >= CHECK_S:
+            self._check_t = now
+            if not self.check(now):
+                return
         if renderer.size != self.size:
             self.stop()
             self.log_event("REC: разрешение изменилось — запись остановлена")
@@ -160,11 +260,12 @@ class Recorder:
         self._k ^= 1
 
     def _push(self, data, cnt):
-        for _ in range(cnt):
+        for i in range(cnt):
             try:
                 self._q.put_nowait(data)
                 self.frames += 1
-            except queue.Full:                                         # диск не успевает — кадр пропускаем
+            except queue.Full:                                         # диск не успевает — кадры пропускаем
+                self.dropped += cnt - i
                 break
 
     def release(self):
@@ -189,7 +290,10 @@ class Recorder:
         """Из потока звука: блок (n, 2) float32 после эквалайзера."""
         if not self.active:
             return
-        pcm = (np.clip(block, -1, 1) * 32767).astype("<i2").tobytes()
+        if self._limiter is None:                      # 0.9.2: мягкий ограничитель вместо жёсткой обрезки
+            from smena.audio.clip import SoftLimiter
+            self._limiter = SoftLimiter()
+        pcm = (np.clip(self._limiter.process(block), -1, 1) * 32767).astype("<i2").tobytes()
         with self._wav_lock:
             if self._wav:
                 self._wav.writeframes(pcm)

@@ -4,7 +4,7 @@
 Работает в потоке звука после Features: уровни → нормализация по скользящим перцентилям (5–95%),
 «активен» = значимое изменение за 2 доли против 8 предыдущих, ks по числу активных (ряд Фибоначчи),
 импульсы (акценты, бочка, атаки 2–6 кГц, обрывы) и события (новый раздел, смена аккорда, ясность пульса).
-Фейдеры: ВКЛ, СИЛА (множитель действия — применяется в сцене), ЧУВСТВ. (делит пороги).
+Фейдеры: ВКЛ, VALUE (множитель действия — применяется в сцене), ЧУВСТВ. (делит пороги).
 
 0.3.0 (п. 12): №1 — новый раздел трека: почти пауза (RMS ≥ 18 дБ ниже медианы ~1.5 с или полная тишина ≥ 1 с) и резкий
 возврат (+12 дБ за ≤ 0.5 с), не чаще раза в 8 тактов; №12 — смена аккорда чаще (раз в 4 такта); сила у №12 и №18 —
@@ -34,6 +34,8 @@ PAUSE_S, RISE_S, SILENCE_S = 1.5, 0.5, 1.0
 DECIM = 4                             # история уровней — каждый 4-й блок (~23 Гц)
 HIST_S = 40.0                         # окно перцентилей и событий, с
 ONSET_S = 4.0                         # локальный фон для импульсов (медиана/MAD), с
+OVER_MUTE = (8, 10, 13)               # 0.9.2 «перегруз»: клип сам рождает шум и верха — не срабатывают
+OVER_COARSE = (3, 7, 18)              # … загрублены (как ЧУВСТВ. −50 %)
 
 
 class Onsets:
@@ -69,6 +71,9 @@ class Onsets:
 class Triggers:
     def __init__(self, engine, params):
         self.eng, self.params = engine, params
+        self.ks_cap = None          # 0.9.2: () → DRAG с учётом LFO (ставит окно)
+        self.overload = False       # 0.9.2: режим «перегруз» (ставит AudioEngine по CLIP)
+        self.rms_b = deque(maxlen=max(1, int(2.0 * engine.sr / 512)))   # «перегруз»: RMS по блокам за 2 с
         fps = engine.sr / 512
         self.fps = fps
         self.hfps = fps / DECIM
@@ -117,10 +122,13 @@ class Triggers:
 
     # ---------------------------------------------------------------- фейдеры
     def on(self, n):
+        if self.overload and n in OVER_MUTE:
+            return False
         return bool(self.params[f"t{n}.on"])
 
     def sens(self, n):
-        return self.params[f"t{n}.sens"] / 100.0
+        s = self.params[f"t{n}.sens"] / 100.0
+        return s * 0.5 if self.overload and n in OVER_COARSE else s
 
     def fire(self, n, now, mag=1.0, manual=False):
         """Срабатывание: в очередь для сцены, лампа, журнал (кроме частых импульсов)."""
@@ -169,10 +177,14 @@ class Triggers:
         self.ratio[4] = max(0.0, self.accent.prev_z) / (self.accent.z_thr / max(self.sens(4), 0.05))
         self.ratio[18] = max(0.0, self.bounce.prev_z) / (self.bounce.z_thr / max(self.sens(18), 0.05))
 
+        self.rms_b.append(r["rms"])
         if self.blocks % DECIM:
             return
         for k in self.keys:
             self.hist[k].append(r[k])
+        if self.overload:                        # громкость — средняя огибающая за долю, а не пики блока
+            nb = max(1, min(len(self.rms_b), int(beat * self.fps)))
+            self.hist["rms"][-1] = sum(list(self.rms_b)[-nb:]) / nb
         self.chroma_hist.append(f.chroma.copy())
         if self.blocks % (DECIM * 12) == 0:            # ~2 раза в секунду
             self._percentiles()
@@ -227,7 +239,8 @@ class Triggers:
         self.active = active
         self.n_active = n_act
         ks = 1 if n_act == 0 else FIB[min(n_act, 8) - 1]
-        self.ks = int(min(ks, self.params["ks_max"]))
+        cap = self.ks_cap() if self.ks_cap else self.params["ks_max"]    # 0.9.2: DRAG с проводом LFO
+        self.ks = int(min(ks, max(1, int(round(cap)))))
 
     def _dropout(self, now, beat):
         """№15: RMS за 0.25 с ниже медианы на 6 дБ (ЧУВСТВ. уменьшает требуемый провал).
@@ -237,6 +250,9 @@ class Triggers:
             return
         med = float(np.median(np.asarray(h)))
         r = sum(self.rms_s) / len(self.rms_s)
+        if self.overload:                        # «перегруз»: обрыв — по огибающей за долю
+            nb = max(1, min(len(self.rms_b), int(beat * self.fps)))
+            r = sum(list(self.rms_b)[-nb:]) / nb
         low = r < med - 6.0 / max(self.sens(15), 0.2)
         self.ratio[15] = max(0.0, med - r) / (6.0 / max(self.sens(15), 0.2))
         self.loud = self.norm("rms", r)

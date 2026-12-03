@@ -1,7 +1,7 @@
 """Действия триггеров над сценой (таблица автора v2, SPEC §5–§6; эталон — render_demo main / element_frame).
 
 Э — двигается сам элемент (множитель FX), С — содержимое (полосы), замены и исключения — через мастер-клок.
-СИЛА канала умножает величину действия, ВКЛ выключает его. Внезапное — на ближайшую долю.
+VALUE канала умножает величину действия, ВКЛ выключает его. Внезапное — на ближайшую долю.
 """
 import math
 import random
@@ -28,7 +28,7 @@ class Actions:
         self.mid_dir = 1
 
     def g(self, n):
-        """СИЛА канала (0..2), 0 если выключен."""
+        """VALUE канала (0..2), 0 если выключен."""
         p = self.params
         return p[f"t{n}.gain"] / 100.0 if p[f"t{n}.on"] else 0.0
 
@@ -107,7 +107,7 @@ class Actions:
     def new_section(self, b0):
         """№1: половина элементов master (крупные и мелкие поровну — через один по размеру) уходит, их место
         занимают элементы следующего фото. Как — решают фейдеры: МЕРЦ (мерцанием на месте), ДИФФУЗИЯ
-        (растворение), иначе — выезд по лучу и въезд (ВЪЕЗД)."""
+        (растворение), иначе — выезд по лучу и въезд (SLIDE)."""
         clk = self.clock
         if not clk.master or self.g(1) <= 0:
             return 0
@@ -179,7 +179,7 @@ class Actions:
     def continuous(self, now, dt, beat):
         tr, p = self.trig, self.params
         lv = tr.levels
-        fx = p["fx"] / 100.0 * self.clock.dyn * self.clock.fx_in   # ОРИГИНАЛ ниже 50 — больше; ВХОД FX — плавно
+        fx = p["fx"] / 100.0 * self.clock.dyn * self.clock.fx_in   # ОРИГИНАЛ ниже 50 — больше; RUN FX — плавно
         if dt > 0:
             self.bass_s += (lv[2] - self.bass_s) * dt / 0.6
             self.side_s += (lv[5] - self.side_s) * dt / 1.5

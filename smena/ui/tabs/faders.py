@@ -1,4 +1,4 @@
-"""Вкладка ФЕЙДЕРЫ: верхнее фото, образ (ОРИГИНАЛ, СИЛА ЭФФ., ЭЛЕМЕНТЫ, ЯРКОСТЬ), смена кадров и 4 LFO с проводами.
+"""Вкладка ФЕЙДЕРЫ: образ (ОРИГИНАЛ, FX VALUE, ЭЛЕМЕНТЫ, ЯРКОСТЬ), смена кадров и 4 LFO с проводами.
 
 Под каждым фейдером — гнездо: провод от выхода LFO к гнезду модулирует фейдер (несколько проводов складываются).
 Провод тянется мышью от выхода LFO к гнезду; правый клик по гнезду снимает его провода; провод можно взять
@@ -33,13 +33,15 @@ def jack_name(key):
     if key.startswith("t") and key.endswith(".gain") and key[1:-5].isdigit():
         n = int(key[1:-5])
         tr = next((x for x in TRIGGERS if x.n == n), None)
-        return f"№{n} {tr.short if tr else ''} · СИЛА (левый банк ТРИГГЕРЫ)".replace("  ", " ")
+        return f"№{n} {tr.short if tr else ''} · VALUE (левый банк ТРИГГЕРЫ)".replace("  ", " ")
     if key == "fxin":
-        return "ВХОД FX (верхняя полоса)"
+        return "RUN FX (верхняя полоса)"
     if key in _FX_BY_KEY:
-        return f"{_FX_BY_KEY[key].label} · СИЛА (вкладка ЭФФЕКТЫ)"
+        return f"{_FX_BY_KEY[key].label} · VALUE (вкладка ЭФФЕКТЫ)"
     if key in SCENE_BY_KEY:
         return f"{SCENE_BY_KEY[key].label} (вкладка ФЕЙДЕРЫ)"
+    if key == "sync_ms":
+        return f"{GLOBAL_BY_KEY[key].label} (вкладка ЗВУК, темп)"
     if key in GLOBAL_BY_KEY:
         return f"{GLOBAL_BY_KEY[key].label} (правый банк, ОТСЕК УПРАВЛЕНИЯ)"
     return key
@@ -92,7 +94,7 @@ class ScreenFader(QWidget):
         v.addWidget(self.jack, 0, Qt.AlignHCenter)
         self.setFixedWidth(44)
         for w in (name, self.val):
-            w.setToolTip(f"{g.label} — {g.hint}")
+            w.setToolTip(f"{g.label}: {g.hint}")
         self.fader.valueChanged.connect(lambda x: params.set(key, x))
         params.changed.connect(lambda k: k == key and self.refresh())
         self.refresh()
@@ -120,8 +122,9 @@ class LfoPanel(QFrame):
         v.setSpacing(4)
         top = QHBoxLayout()
         title = lbl(f"LFO {i}", "lfo")
-        self.setToolTip("LFO — тяните провод от «ВЫХ» к гнезду под любым фейдером (вкладка, оба банка); "
-                        "к одному фейдеру можно несколько; снять — правый клик по гнезду или проводу (или Del, наведя курсор)")
+        self.setToolTip("Тяните провод от «ВЫХ» к гнезду под любым фейдером, на этой вкладке или в банках. На один "
+                        "фейдер можно несколько проводов. Снять: правый клик по гнезду или проводу, или Del под "
+                        "курсором.")
         css(title, f"color: {WIRE_COLORS[i - 1]};")
         top.addWidget(title)
         top.addStretch()
@@ -136,7 +139,7 @@ class LfoPanel(QFrame):
         for k, (w, tip) in enumerate(zip(WAVES, WAVE_TIPS)):
             b = QPushButton(w)
             b.setCheckable(True)
-            b.setToolTip(f"форма волны: {tip}")
+            b.setToolTip(f"Форма волны: {tip}.")
             css(b, "padding: 1px 0px; font-size: 10px;")
             self.wave_group.addButton(b, k)
             waves.addWidget(b)
@@ -146,15 +149,15 @@ class LfoPanel(QFrame):
         g = QGridLayout()
         g.setSpacing(2)
         self.rate = Knob(0, 100, 40, 1, label=f"LFO {i} · СКОРОСТЬ", variant="screen", size=30,
-                         hint="скорость: в режиме BPM — от 1/4 доли до 256 тактов на цикл, в режиме Гц — от 8 Гц "
-                              "до 1 цикла за ~17 минут")
+                         hint="Скорость. В режиме BPM от 1/4 доли до 256 тактов на цикл. В режиме Гц от 8 раз в "
+                              "секунду до одного раза за 17 минут.")
         self.rate.valueChanged.connect(lambda x: params.set(f"lfo{i}.rate", x))
         g.addWidget(self.rate, 0, 0)
         self.rate_lbl = lbl("", "")
         css(self.rate_lbl, "font-size: 10px;")
         g.addWidget(self.rate_lbl, 1, 0, 1, 2)
         self.depth = Knob(0, 100, 50, 1, label=f"LFO {i} · ГЛУБИНА", unit="%", variant="screen", size=30,
-                          hint="глубина: насколько LFO двигает фейдеры (100 % — на половину хода в обе стороны)")
+                          hint="Глубина: насколько LFO двигает фейдер. 100 %: на полхода вверх и вниз.")
         self.depth.valueChanged.connect(lambda x: params.set(f"lfo{i}.depth", x))
         g.addWidget(self.depth, 0, 1)
         self.depth_lbl = lbl("", "")
@@ -181,7 +184,7 @@ class LfoPanel(QFrame):
         ins.addStretch()
         v.addLayout(ins)
         self.sync.setCheckable(True)
-        self.sync.setToolTip("BPM — скорость в тактах, цикл стоит на сетке трека; выключено — свободно, в Гц")
+        self.sync.setToolTip("BPM: цикл привязан к тактам трека. Выключено: свободная скорость в Гц.")
         css(self.sync, "padding: 1px 4px; font-size: 11px;")
         self.sync.toggled.connect(lambda x: params.set(f"lfo{i}.sync", x))
         params.changed.connect(lambda k: k.startswith(f"lfo{i}.") and self.refresh())
@@ -261,7 +264,7 @@ class PatchLayer(QWidget):
             to = [k for i, k in ws if i == n]
             if not to:
                 return (f"LFO {n} · ВЫХОД — проводов нет.\nТяните мышью от гнезда к гнезду под любым фейдером "
-                        "(вкладки ФЕЙДЕРЫ и ЭФФЕКТЫ, оба банка, ВХОД FX); с одного выхода — сколько угодно проводов")
+                        "(вкладки ФЕЙДЕРЫ и ЭФФЕКТЫ, оба банка, RUN FX); с одного выхода — сколько угодно проводов")
             lines = "\n".join(f"  → {jack_name(k)}" for k in to)
             return (f"LFO {n} · ВЫХОД — проводов: {len(to)}\n{lines}\n"
                     f"новый провод — тяните от гнезда; правый клик по гнезду (или Del) — снять последний "
@@ -444,11 +447,12 @@ class FadersTab(QScrollArea):
         self.win, self.p = win, win.params
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)    # 0.9.2: без горизонтальной прокрутки
         inner = QWidget()
         self.setWidget(inner)
         self.patch = win.patch
         v = QVBoxLayout(inner)
-        v.setContentsMargins(4, 4, 4, 4)
+        v.setContentsMargins(2, 4, 2, 4)                  # 0.9.2: промежутки уже — вкладка влезает на 1536
         v.setSpacing(6)
         self.faders = {}
 
@@ -456,13 +460,13 @@ class FadersTab(QScrollArea):
             f = QFrame()
             f.setProperty("role", "group")
             gv = QVBoxLayout(f)
-            gv.setContentsMargins(6, 4, 6, 4)
+            gv.setContentsMargins(4, 4, 4, 4)
             gv.setSpacing(3)
             gv.addWidget(lbl(title, "dim"))
             if extra:
                 gv.addLayout(extra)
             row = QHBoxLayout()
-            row.setSpacing(2)
+            row.setSpacing(1)
             for k in keys:
                 sf = ScreenFader(k, self.p, self.patch)
                 self.patch.register(sf.jack)
@@ -477,15 +481,15 @@ class FadersTab(QScrollArea):
         img = QHBoxLayout()
         self.smooth = QPushButton("РЕЗКО")
         self.smooth.setCheckable(True)
-        self.smooth.setToolTip("РЕЗКО — фейдеры ОБРАЗА действуют сразу; ПЛАВНО — новые положения берутся со "
-                               "следующего фото и мягко перетекают")
+        self.smooth.setToolTip("РЕЗКО: фейдеры ОБРАЗА действуют сразу. ПЛАВНО: новое положение берётся со следующего "
+                               "фото и перетекает за две доли.")
         css(self.smooth, "padding: 2px 6px; font-size: 11px;")
         self.smooth.toggled.connect(lambda x: self.p.set("img.smooth", x))
         img.addWidget(self.smooth)
         self.alpha = QPushButton("ПРОЗР. ВЫКЛ")
         self.alpha.setCheckable(True)
-        self.alpha.setToolTip("ПРОЗРАЧНОСТЬ — ВКЛ: при СИЛЕ ЭФФ. и ОРИГИНАЛЕ элементы становятся полупрозрачными; "
-                              "ВЫКЛ: элементы всегда целиком — сила уменьшает число элементов в игре и движение")
+        self.alpha.setToolTip("ВКЛ: когда убавляете FX VALUE или прибавляете ОРИГИНАЛ, элементы становятся "
+                              "полупрозрачными. ВЫКЛ: элементы всегда целые, просто двигается их меньше.")
         css(self.alpha, "padding: 2px 6px; font-size: 11px;")
         self.alpha.toggled.connect(lambda x: self.p.set("img.alpha", x))
         img.addWidget(self.alpha)
@@ -498,8 +502,8 @@ class FadersTab(QScrollArea):
         self.morph = QPushButton("ON")
         self.morph.setCheckable(True)
         self.morph.setProperty("role", "warn")
-        self.morph.setToolTip("МОРФИНГ ON — смена кадров по этим фейдерам; OFF — как в первых версиях: элементы, "
-                              "период T из фейдербанка, на такт, по папке")
+        self.morph.setToolTip("ON: фото меняются по фейдерам ниже. OFF: элементы меняются на такт, по порядку "
+                              "папки.")
         css(self.morph, "padding: 2px 4px; font-size: 10px;")
         self.morph.toggled.connect(lambda x: self.p.set("tr.on", x))
         kinds.addWidget(self.morph)
@@ -514,16 +518,17 @@ class FadersTab(QScrollArea):
             kinds.addWidget(b)
         kinds.addStretch()
         self.kind_group.idClicked.connect(lambda k: self.p.set("tr.kind", float(k)))
-        row1.addWidget(group("СМЕНА КАДРОВ · МОРФИНГ", ["tr.kind", "T", "tr.dur", "tr.curve", "tr.quant", "tr.rand",
+        # 0.9.2: ПЕРИОД T убран с вкладки — его держит CYCLE в правом банке (тот же ключ T, своё гнездо LFO)
+        row1.addWidget(group("СМЕНА КАДРОВ · МОРФИНГ", ["tr.kind", "tr.dur", "tr.curve", "tr.quant", "tr.rand",
                                                          "tr.order"], kinds))
         row1.addStretch()
-        row1.setSpacing(10)
+        row1.setSpacing(4)
         v.addLayout(row1)                             # ОБРАЗ и МОРФИНГ — рядом, LFO — под ними: всё в один экран
 
         self.scope = Scope(win.mod)                       # LFO — в экране осциллографа
         lfos = QHBoxLayout(self.scope)
-        lfos.setContentsMargins(14, 22 + Scope.STRIP, 14, 12)
-        lfos.setSpacing(4)
+        lfos.setContentsMargins(8, 22 + Scope.STRIP, 8, 12)
+        lfos.setSpacing(2)
         self.lfos = []
         for i in range(1, N_LFO + 1):
             lp = LfoPanel(i, self.p, self.patch)
@@ -542,7 +547,7 @@ class FadersTab(QScrollArea):
 
     def _choose_overlay(self):
         cur = self.p["ov.file"]
-        path, _ = QFileDialog.getOpenFileName(self, "Верхнее фото", cur or "",
+        path, _ = QFileDialog.getOpenFileName(self, "Титры", cur or "",
                                               "Картинки (*.png *.jpg *.jpeg *.webp *.bmp);;Все файлы (*)")
         if path:
             self.p.set("ov.file", path)
@@ -575,7 +580,7 @@ class FadersTab(QScrollArea):
             self.morph.setChecked(on)
             self.morph.setText("ON" if on else "OFF")
             self.morph.blockSignals(False)
-            for key in ("tr.kind", "T", "tr.dur", "tr.curve", "tr.quant", "tr.rand", "tr.order"):
+            for key in ("tr.kind", "tr.dur", "tr.curve", "tr.quant", "tr.rand", "tr.order"):
                 self.faders[key].setEnabled(on)
             for b in self.kind_group.buttons():
                 b.setEnabled(on)

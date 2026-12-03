@@ -123,6 +123,8 @@ class TipsTests(unittest.TestCase):
         self.assertEqual(seen, set(GENERAL))                 # круг без повторов
         win = window()
         sc = win.status_scope
+        sc.events.clear()                                    # 0.9.2: события старта — первыми, по приоритету
+        sc._last_shown = __import__("time").monotonic()
         kinds = set()
         for _ in range(6):
             sc._next_text()
@@ -132,7 +134,7 @@ class TipsTests(unittest.TestCase):
 
 
 class FxInTests(unittest.TestCase):
-    """п. 2: ВХОД FX — кривые кросс-фейдера и режимы КАДР / СТАРТ."""
+    """п. 2: RUN FX — кривые кросс-фейдера и режимы КАДР / СТАРТ."""
 
     def test_curves(self):
         from smena.scene.fxin import CURVES, curve
@@ -156,11 +158,13 @@ class FxInTests(unittest.TestCase):
         self.assertAlmostEqual(k, 0.4)
         k, u = level(vals, v, beat=15.0, change_beat=10.0, start_beat=0.0)
         self.assertEqual((k, u), (0.8, 1.0))                                # вышла на уровень фейдера
-        vals["fxin.mode"] = 1                                               # СТАРТ: смена фото не сбрасывает
-        k, _ = level(vals, v, beat=30.0, change_beat=30.0, start_beat=0.0)
-        self.assertAlmostEqual(k, 0.8)
-        k, _ = level(vals, v, beat=8.0, change_beat=8.0, start_beat=0.0)    # ДЛИТ. — в тактах (16 долей)
+        vals["fxin.mode"] = 1                     # 0.9.2 СТАРТ: первое фото 0 → RUN FX, потом к полной силе
+        k, _ = level(vals, v, beat=8.0, change_beat=0.0, start_beat=0.0, start_end=16.0)
         self.assertAlmostEqual(k, 0.4)
+        k, _ = level(vals, v, beat=16.0, change_beat=16.0, start_beat=0.0, start_done=16.0)
+        self.assertAlmostEqual(k, 0.8)
+        k, _ = level(vals, v, beat=30.0, change_beat=30.0, start_beat=0.0, start_done=16.0)
+        self.assertAlmostEqual(k, 1.0)
 
     def test_window_control(self):
         win = window()
@@ -276,7 +280,8 @@ class TriggerTipsTests(unittest.TestCase):
         win = window()
         for n, ch in win.bank_l.channels.items():
             tag = f"№{n:02d}"
-            for w in (ch, ch.lamp, ch.meter, ch.on, ch.play):
+            self.assertIn(tag, ch.card)          # 0.9.2: у канала — карточка, не подсказка
+            for w in (ch.lamp, ch.meter, ch.on, ch.play):
                 self.assertIn(tag, w.toolTip(), (n, w))
             self.assertIn(TUNE[n], ch.gain.toolTip())
             self.assertIn(HEAR[n], ch.sens.toolTip())

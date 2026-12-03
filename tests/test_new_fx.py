@@ -148,7 +148,7 @@ class ProjTests(unittest.TestCase):
         wait_gl(win)
         c, p = win.clock, win.params
         c.set_paused(True)
-        c.fx_in = 1.0                                      # ВХОД FX (0.3.0): ввод после СТОП / ПУСК соседних тестов
+        c.fx_in = 1.0                                      # RUN FX (0.3.0): ввод после СТОП / ПУСК соседних тестов
         try:
             base, _ = frame(win)
             p.set("fx.proj.on", True)

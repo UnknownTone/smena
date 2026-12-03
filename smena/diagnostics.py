@@ -5,19 +5,19 @@ from smena.triggers_table import EFFECTS, GLOBAL_BY_KEY, RANGES, SCENE_BY_KEY, T
 # ключ → (условие «край», короткий текст для строки). x — значение, lo/hi — диапазон
 RULES = {
     "bright": (lambda x, lo, hi: x <= 25 or x >= 180, "ЯРКОСТЬ {v:.0f} %"),
-    "strength": (lambda x, lo, hi: x <= 10, "СИЛА ЭФФ. {v:.0f} % — фото почти без элементов"),
+    "strength": (lambda x, lo, hi: x <= 10, "FX VALUE {v:.0f} % — фото почти без элементов"),
     "orig": (lambda x, lo, hi: x >= 95, "ОРИГИНАЛ {v:.0f} % — фото как есть"),
     "gran": (lambda x, lo, hi: x <= 1, "ЭЛЕМЕНТЫ {v:.0f} — двигать нечего"),
     "fx": (lambda x, lo, hi: x >= 180 or x <= 5, "FX {v:.0f} %"),
     "flicker_in": (lambda x, lo, hi: x >= 80, "МЕРЦ {v:.0f} % — почти всё мерцает"),
-    "pwm": (lambda x, lo, hi: x >= 90, "ПРОВАЛ {v:.0f} % — элементы пропадают на обрывах"),
-    "strips": (lambda x, lo, hi: x >= 180, "СКОЛЬЖ. {v:.0f} %"),
-    "ks_max": (lambda x, lo, hi: x <= 1, "ЗАМЕДЛ. 1 — без замедления"),
-    "T": (lambda x, lo, hi: x <= 4, "ПЕРИОД {v:.0f} — фото меняются очень часто"),
+    "pwm": (lambda x, lo, hi: x >= 90, "GAP {v:.0f} % — элементы пропадают на обрывах"),
+    "strips": (lambda x, lo, hi: x >= 180, "GLIDE {v:.0f} %"),
+    "ks_max": (lambda x, lo, hi: x <= 1, "DRAG 1 — без замедления"),
+    "T": (lambda x, lo, hi: x <= 4, "CYCLE {v:.0f} — фото меняются очень часто"),
     "tr.dur": (lambda x, lo, hi: x <= 0.5, "ДЛИТ. {v:g} — смена кадра рывком"),
     "orig.flash": (lambda x, lo, hi: x >= 80, "ВСПЫШКА {v:.0f} % — вспышки почти у каждого фото"),
     "sync_ms": (lambda x, lo, hi: abs(x) >= 150, "ЗАДЕРЖКА {v:+.0f} мс"),
-    "geom": (lambda x, lo, hi: x >= 90, "ГЕОМЕТРИЯ {v:.0f} % — элементы почти круглые"),
+    "geom": (lambda x, lo, hi: x >= 90, "SHAPE {v:.0f} % — элементы почти круглые"),
 }
 
 

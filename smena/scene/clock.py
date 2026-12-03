@@ -13,7 +13,7 @@
   T         смена фона, роли сдвигаются
 
 0.1.2: вид смены кадра (рез / элементы / наплыв / шторка / мерцание / через чёрное), квант, порядок фото,
-переход к фото по номеру (⏮, ◀), пауза (ПУСК / СТОП), «ОРИГИНАЛ» / «СИЛА ЭФФ.» / «ЭЛЕМЕНТЫ» — в draw_list.
+переход к фото по номеру (⏮, ◀), пауза (ПУСК / СТОП), «ОРИГИНАЛ» / «FX VALUE» / «ЭЛЕМЕНТЫ» — в draw_list.
 Значения фейдеров вкладки ФЕЙДЕРЫ — через Modulation (провода LFO).
 """
 import math
@@ -21,6 +21,7 @@ import random
 
 from smena.scene import fxin
 from smena.scene.elements import PhotoInstance
+from smena.quality import HEAVY, limit_heavy
 from smena.triggers_table import POST_EFFECTS
 
 SWING = 1 / 3              # чётные шаги круговой замены опаздывают (≈ 2:1)
@@ -91,14 +92,20 @@ class MasterClock:
         self.hit = 0.0                      # ЭФФЕКТЫ: огибающая ударов (№4 АКЦН, №15 ОБРЫВ, №18 2–6К), 0..1
         self._hit_seen = -1e9
         self.change_beat = -1e9             # доля последней смены фото (ДАТАМОШ сильнее всего на ней)
-        self.start_beat = -1e9              # доля старта показа / последнего ▶ (ВХОД FX в режиме СТАРТ)
-        self.fx_in, self.fx_in_u = 1.0, 1.0  # ВХОД FX: множитель эффектов на кадр и место на кривой (0..1)
+        self.start_beat = -1e9              # доля старта показа / последнего ▶ (RUN FX в режиме СТАРТ)
+        self.fx_in, self.fx_in_u = 1.0, 1.0  # RUN FX: множитель эффектов на кадр и место на кривой (0..1)
+        self.start_done = None              # 0.9.2 СТАРТ: доля, где кончилось первое фото после ▶ (None — идёт)
+        self.clean = 1.0                    # 0.9.2 СТАРТ: «чистый старт» — множитель всего (сила, форма, диффузия)
         self.tr_dur = 4.0
         self.tr_curve = 0.5
         self._dir = 1                       # порядок «туда-обратно»
         self.effect = 1.0                   # сила эффекта на кадр (ОРИГИНАЛ × СИЛА ЭФФ.)
         self.dyn = 1.0                      # множитель динамики (ОРИГИНАЛ < 50)
         self.gran = 32                      # сколько элементов фото двигаются
+        self.gran_cap = 32                  # 0.9.2: потолок элементов от профиля качества
+        self.heavy = "all"                  # 0.9.2: тяжёлые пост-эффекты по профилю: all / one / none
+        self.need_offsets = (-1, 0, 1, 2)   # 0.9.2: какие фото подгружать заранее (по профилю)
+        self.bench = False                  # 0.9.2: замер — тяжёлые эффекты включены на половину
         self.bright = 1.0                   # ЯРКОСТЬ (через ОБРАЗ: резко / плавно)
         self.geom = 0.0                     # ГЕОМЕТРИЯ силуэтов 0..1 (0.3.0)
         self.img = None                     # ОБРАЗ плавно: текущие значения, к которым тянутся
@@ -174,6 +181,7 @@ class MasterClock:
         self.past = None
         self.future = self._new(1) if len(self.entries) > 1 else None
         self._begin_cycle(self.bc.last_downbeat(beat))
+        self.start_beat, self.start_done = beat, None      # 0.9.2: автозапуск показа — тот же старт, что ▶
         self.log(f"мастер-клок: старт, master {self.master.name}")
 
     # ------------------------------------------------------------------ цикл
@@ -278,29 +286,43 @@ class MasterClock:
         p = self.params
         amt = {e: (max(0.0, min(1.0, self.mod.v(f"fx.{e}.amt") / 100.0 * self.fx_in)) if p[f"fx.{e}.on"] else 0.0)
                for e in POST_EFFECTS}
+        if self.bench:
+            amt.update({e: max(amt[e], 0.5) for e in HEAVY})
+        amt = limit_heavy(amt, self.heavy)
         change = max(0.0, 1.0 - (self.beat - self.change_beat) / 2.0)
         return {"amt": amt, "hit": self.hit, "change": change, "beat": self.beat}
 
     def _next_index(self, i):
-        """Следующее фото по фейдеру ПОРЯДОК: по папке / случайно / туда-обратно."""
+        """Следующее фото по фейдеру ПОРЯДОК: по папке / случайно / туда-обратно. 0.9.2 ИНВЕРСИЯ: по папке —
+        от N к 1, туда-обратно — с конца; на «случайно» не влияет."""
         n = len(self.entries)
         order = int(round(self.params["tr.order"])) if self.params["tr.on"] else 0
+        rev = -1 if self.params["tr.rev"] else 1
         if n <= 1:
             return 0
         if order == 1:
             j = self.rng.randrange(n - 1)
             return j + 1 if j >= i else j
         if order == 2:
-            if not 0 <= i + self._dir < n:
+            if not 0 <= i + self._dir * rev < n:
                 self._dir = -self._dir
-            return i + self._dir
-        return (i + 1) % n
+            return i + self._dir * rev
+        return (i + rev) % n
+
+    def redirect(self):
+        """0.9.2: ИНВЕРСИЮ переключили — следующее фото по новому направлению, если оно ещё не начало въезжать."""
+        if self.master is None or self.future is None or self.next_i > 0 or self.shutter_pending:
+            return
+        self.future = self._new(self._next_index(self.master.index))
+        self._begin_cycle(self.c0)
 
     def _rotate(self):
         c0 = self.c_end
         self.past, self.master = self.master, self.future
         self.shutter_pending = False
         self.change_beat = c0
+        if self.start_done is None:                       # 0.9.2 СТАРТ: первое фото после ▶ кончилось
+            self.start_done = c0
         self._pick_transition()
         self.zoom_el = self._zoom_target(self.past) if self.tr_kind == ZOOM else None
         for e in self.past.elements:            # ждали возврата после №1 — уже не вернутся
@@ -373,22 +395,24 @@ class MasterClock:
         if self._resume:
             self._resume = False
             self.goto(self.master.index, keep_past=False)
-            self.start_beat = beat                        # ВХОД FX «СТАРТ»: эффекты входят заново после ▶
+            self.start_beat, self.start_done = beat, None  # RUN FX «СТАРТ»: чистый старт после ▶
         if self.pending and self.future is None:          # было одно фото — новый набор сразу идёт как future
             self.future = self._new(self._apply_pending())
             self.order = []
         if self.future is not None and beat >= self.c_end:
             self._rotate()
+        self.fx_in, self.fx_in_u = fxin.level(self.params, self.mod.v, beat, self.change_beat, self.start_beat,
+                                              self.c_end, self.start_done)
+        self.clean = max(0.0, min(1.0, self.fx_in)) if int(self.params["fxin.mode"]) == 1 else 1.0
         self._effect()
-        self.fx_in, self.fx_in_u = fxin.level(self.params, self.mod.v, beat, self.change_beat, self.start_beat)
-        self.geom = max(0.0, min(1.0, self.mod.v("geom") / 100.0))      # ГЕОМЕТРИЯ (рендер × сила эффекта)
+        self.geom = max(0.0, min(1.0, self.mod.v("geom") / 100.0)) * self.clean   # SHAPE (× чистый старт)
         p_flick = self.params["flicker_in"] / 100.0       # «МЕРЦ»: доля появлений мерцанием на месте
         D = self.diffuse_beats()
         for inst in (self.past, self.master, self.future):
             if inst:
                 for e in inst.elements:
                     e.flick_in = e.appear_u < p_flick
-                    e.diffuse = D
+                    e.diffuse = D * self.clean
         self._hits(dt)
         self._past_steps(beat)
         self._future_entries(beat)
@@ -430,16 +454,16 @@ class MasterClock:
         return self.img
 
     def _effect(self):
-        """ОРИГИНАЛ и СИЛА ЭФФ. → сила эффекта 0..1 и множитель динамики; ЭЛЕМЕНТЫ → сколько двигаются;
+        """ОРИГИНАЛ и FX VALUE → сила эффекта 0..1 и множитель динамики; ЭЛЕМЕНТЫ → сколько двигаются;
         вспышка оригинала — в последнюю долю фото (не дольше 0.45 с)."""
         im = self._image()
         orig = im["orig"]
         k_orig = min(1.0, (100.0 - orig) / 50.0)
         boost = max(0.0, (50.0 - orig) / 50.0)            # ниже 50: все элементы и больше движения
-        self.effect = k_orig * im["strength"] / 100.0
+        self.effect = k_orig * im["strength"] / 100.0 * self.clean      # 0.9.2: чистый старт — фото исходное
         self.dyn = 1.0 + boost
         g = im["gran"]
-        self.gran = int(round(g + (32 - g) * boost))
+        self.gran = min(self.gran_cap, int(round(g + (32 - g) * boost)))
         self.bright = im["bright"] / 100.0
         self.flash_k = 0.0
         if self.flash and self.future is not None:
@@ -517,7 +541,7 @@ class MasterClock:
         lv = self.levels()
         f = self.engine.features.level
         lfo = lv.get("lfo", LFO_DEFAULT)
-        amp = self.params["strips"] / 100.0 * self.dyn * self.fx_in      # ВХОД FX: скольжение входит плавно
+        amp = self.params["strips"] / 100.0 * self.dyn * self.fx_in      # RUN FX: скольжение входит плавно
         spread = self.params["spread"]
         phase = self.beat % 1.0
         for inst in (self.past, self.master, self.future):
@@ -553,10 +577,11 @@ class MasterClock:
             key = id(e)
             alive.add(key)
             hist = self._echo.setdefault(key, [])
+            del hist[:-n]                             # 0.9.2: n могло уменьшиться (LFO, RUN FX, фейдер) — сразу
             for age, (hx, hy, hang, ha) in enumerate(reversed(hist), 1):
                 if abs(hx - x) + abs(hy - y) + abs(hang - ang) * 3 < 2.0:
                     continue                          # стоит — копия совпала бы с элементом
-                fade = (1 - age / (n + 1)) ** 1.5
+                fade = max(0.0, 1 - age / (n + 1)) ** 1.5
                 ghosts.append((inst, e, hx, hy, hang, 0.0, ha * fade * 0.55, k))
             if self._echo_n % step == 0:
                 hist.append((x, y, ang, alpha))
@@ -569,7 +594,7 @@ class MasterClock:
         """[(экземпляр, элемент, x, y, угол, газета 0..1, непрозрачность, сила полос)] в порядке
         past → master → future; газетные вырезки — поверх остальных (наклеены сверху).
 
-        Сила эффекта E (ОРИГИНАЛ × СИЛА ЭФФ.): элементы master тянутся к своим местам, полосы и повороты
+        Сила эффекта E (ОРИГИНАЛ × FX VALUE): элементы master тянутся к своим местам, полосы и повороты
         затихают, past и future гаснут; при E = 0 — фото как есть. Элементы сверх «ЭЛЕМЕНТЫ» стоят на месте
         как часть фото master (у past и future их не видно)."""
         out, news = [], []
@@ -634,7 +659,7 @@ class MasterClock:
             return []
         i = self.master.index if self.master else 0
         n = len(self.entries)
-        return [self.entries[(i + k) % n] for k in (-1, 0, 1, 2) if n > 0]
+        return [self.entries[(i + k) % n] for k in self.need_offsets if n > 0]
 
     def phase_name(self):
         if not self.master:

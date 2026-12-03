@@ -1,7 +1,7 @@
 """Вкладка ЭФФЕКТЫ (0.2 / 0.2.1): девять эффектов — ДИФФУЗИЯ, ДАТАМОШ, СЛИТ-СКАН, ХРОНОФОТО, СОРТИРОВКА, 1-БИТ,
 МОЗАИКА, ФИДБЕК, РАЗВОД КАНАЛОВ.
 
-У каждого — тоггл ВКЛ/ВЫКЛ, фейдер СИЛА с гнездом и живая схема: как эффект меняет кадр (вместо отсылок к
+У каждого — тоггл ВКЛ/ВЫКЛ, фейдер VALUE с гнездом и живая схема: как эффект меняет кадр (вместо отсылок к
 авторам). Под блоком — «ВСЁ ВЫКЛ», ниже — тот же блок LFO, что на вкладке ФЕЙДЕРЫ (провода тянутся прямо отсюда:
 от выхода LFO к гнезду под силой эффекта), и глаз со дна. Значения — в пресете (SAVE).
 """
@@ -222,7 +222,7 @@ class EffectCard(QFrame):
         col.setSpacing(2)
         title = lbl(eff.name, "")
         css(title, "font-size: 13px; font-weight: bold;")
-        title.setToolTip(f"{eff.name} — {eff.hint}")
+        title.setToolTip(f"{eff.name}: {eff.hint}")
         col.addWidget(title)
         row = QHBoxLayout()
         row.setSpacing(3)
@@ -230,19 +230,19 @@ class EffectCard(QFrame):
         self.btn.setCheckable(True)
         self.btn.setProperty("role", "warn")
         css(self.btn, "padding: 2px 4px; font-size: 11px;")
-        self.btn.setToolTip(f"{eff.name}: включить / выключить. {eff.hint}")
+        self.btn.setToolTip(f"{eff.name}: включить или выключить. {eff.hint}")
         self.btn.toggled.connect(lambda x: params.set(self.key_on, x))
         row.addWidget(self.btn)
         # LFO: щелчок — следующий генератор (провод можно тянуть и мышью от блока LFO ниже)
         self.lfo = QPushButton("LFO —")
         css(self.lfo, "padding: 2px 4px; font-size: 11px;")
-        self.lfo.setToolTip("LFO на силу эффекта: щелчок — следующий генератор (—, 1, 2, 3, 4). Это тот же провод, "
-                            "что тянется мышью от «ВЫХ» блока LFO ниже; правый клик по гнезду под фейдером — снять")
+        self.lfo.setToolTip("Какой LFO качает фейдер эффекта. Клик перебирает: нет, 1, 2, 3, 4. Это тот же провод, "
+                            "что тянется от «ВЫХ» внизу. Правый клик по гнезду снимает.")
         self.lfo.clicked.connect(self._next_lfo)
         row.addWidget(self.lfo)
         col.addLayout(row)
         self.diagram = EffectDiagram(eff.id, params)
-        self.diagram.setToolTip(f"как работает: {eff.hint}")
+        self.diagram.setToolTip(f"Как работает: {eff.hint}")
         col.addWidget(self.diagram)
         music = QLabel(f"♪ {eff.music}")
         music.setProperty("role", "dim")
@@ -307,7 +307,7 @@ class EffectsTab(QScrollArea):
         off_row = QHBoxLayout()                               # «ВСЁ ВЫКЛ» — под блоком эффектов
         off_row.addStretch()
         off = QPushButton("ВСЁ ВЫКЛ")
-        off.setToolTip("выключить все эффекты и вернуть силу по умолчанию (50 %)")
+        off.setToolTip("Выключить все эффекты и вернуть их фейдеры на 50 %.")
         css(off, "padding: 2px 10px; font-size: 11px;")
         off.clicked.connect(self._reset)
         off_row.addWidget(off)
@@ -335,8 +335,39 @@ class EffectsTab(QScrollArea):
         self.p.reset_effects()
         self.win.engine.log_event("ЭФФЕКТЫ: всё выключено")
 
+    def set_profile(self, pr):
+        """0.9.2: тяжёлые эффекты, которые глушит профиль, — тусклые (пресеты их не включают, но и не теряют)."""
+        self._profile = pr
+        self._dim(None)
+
+    def _dim(self, amt):
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+        from smena.quality import HEAVY, off_by_profile
+        pr = getattr(self, "_profile", None)
+        if pr is None:
+            return
+        raw = {e: (1.0 if self.p[f"fx.{e}.on"] else 0.0) * self.p[f"fx.{e}.amt"] for e in HEAVY}
+        off = set(HEAVY) if pr.heavy == "none" else off_by_profile(pr.heavy, raw)
+        for e in HEAVY:
+            c = self.cards.get(e)
+            if c is None:
+                continue
+            dim = e in off
+            if dim != getattr(c, "_dimmed", False):
+                c._dimmed = dim
+                if dim:
+                    fx = QGraphicsOpacityEffect(c)
+                    fx.setOpacity(0.4)
+                    c.setGraphicsEffect(fx)
+                else:
+                    c.setGraphicsEffect(None)
+            tip = (f"Выключено профилем {pr.name}. Вернётся, если выбрать другой профиль." if pr.heavy == "none" else
+                   f"Профиль {pr.name}: из тяжёлых эффектов работает один — самый сильный.") if dim else ""
+            c.setToolTip(tip)
+
     def tick(self, mod):
         """«Призраки» на фейдерах с проводами LFO, живые схемы и кривые LFO."""
+        self._dim(None)
         for c in self.cards.values():
             k = c.fader.key
             c.fader.show_mod(mod.v(k) if k in mod.offsets else None)

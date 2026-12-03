@@ -33,8 +33,13 @@ reg add "HKCU\Software\Microsoft\DirectX\UserGpuPreferences" /v "<папка п�
 reg add "HKCU\Software\Microsoft\DirectX\UserGpuPreferences" /v "%LOCALAPPDATA%\Python\pythoncore-3.12-64\python.exe" /t REG_SZ /d "GpuPreference=2;" /f
 ```
 
-То же — для `pythonw.exe` в обеих папках (SMENA.bat запускает pythonw). Проверка: вкладка **ВЫВОД** → строка
-`GL_RENDERER` должна содержать NVIDIA (иначе там же жёлтое предупреждение).
+То же — для `pythonw.exe` в обеих папках (на всякий случай). `SMENA.bat` запускает **`python.exe`** без окна
+консоли, не `pythonw`: с `pythonw.exe` драйвер отдаёт OpenGL встроенной видеокарте.
+
+У каждой папки версии (`vj`, `vj-0.9.2`, …) свой `.venv-smena` — ключ нужен и для него. С 0.9.2 программа пишет его
+сама: вкладка **ВЫВОД** → «Переключить на мощную видеокарту» (видна, когда рисует встроенная, а есть дискретная;
+пишет ключи для `python.exe` / `pythonw.exe` из `.venv-smena` и базового Python, перезапуск). Или вручную командами
+выше. Проверка: строка `GL: …` на вкладке ВЫВОД и `видеокарта: …` в окне статуса; при старте все адаптеры — в журнале.
 
 Подготовке фото (PyTorch/CUDA) эта настройка не нужна: CUDA работает только на NVIDIA.
 

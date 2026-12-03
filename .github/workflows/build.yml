@@ -12,11 +12,6 @@ on:
         type: choice
         options: [all, windows, macos]
         default: all
-      mac_runner:
-        description: "раннер macOS"
-        type: choice
-        options: [macos-14, macos-15, macos-latest, macos-13]
-        default: macos-14
 
 permissions:
   contents: write
@@ -63,7 +58,7 @@ jobs:
 
   macos:
     if: github.event_name != 'workflow_dispatch' || inputs.target != 'windows'
-    runs-on: ${{ inputs.mac_runner || 'macos-14' }}      # Apple Silicon (arm64); macos-13 — Intel
+    runs-on: macos-latest      # Apple Silicon (arm64)
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5

@@ -46,11 +46,11 @@ class ValueControl(QWidget):
         self._update_tip()
 
     def _update_tip(self):
-        head = f"{self.label} — {self.hint}\n" if self.hint else ""
+        head = f"{self.label}: {self.hint}\n" if self.hint else ""
         self.setToolTip(f"{head}сейчас: {fmt_num(self.value, self.step)} {self.unit} · по умолчанию "
                         f"{fmt_num(self.default, self.step)}\n"
-                        "тянуть — менять (Shift — точно) · колесо — шаг · двойной клик — по умолчанию · "
-                        "правый клик — число")
+                        "Тянуть: менять (Shift точнее) · колесо: шаг · двойной клик: по умолчанию · "
+                        "правый клик: ввести число")
 
     def norm(self, v=None):
         v = self.value if v is None else v
@@ -428,7 +428,7 @@ class FrameCounter(QWidget):
         super().__init__(parent)
         self.current, self.total = None, 0
         self.setFixedSize(132, 40)
-        self.setToolTip("СЧЁТЧИК КАДРОВ — номер текущего фото / всего в папке")
+        self.setToolTip("Номер фото и сколько всего в папке.")
 
     def set(self, current, total):
         self.current, self.total = current, total
@@ -528,8 +528,8 @@ class Jack(QWidget):
         self.patch, self.key, self.out = patch, key, out
         self.setFixedSize(16, 16)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("выход LFO — тяните провод к гнезду под фейдером" if out else
-                        "гнездо модуляции — сюда тянут провод от выхода LFO; правый клик — снять провода")
+        self.setToolTip("Выход LFO: тяните провод к гнезду под фейдером." if out else
+                        "Гнездо LFO: сюда тянут провод от «ВЫХ». Правый клик снимает провода.")
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -574,9 +574,10 @@ class PlateButton(QWidget):
     toggled = Signal(bool)
 
     def __init__(self, icon="play", text="", w=64, h=34, checkable=False, lamp=False, lamp_color="#ff3b2a",
-                 parent=None, glow=False):
+                 parent=None, glow=False, press=False):
         super().__init__(parent)
         self.icon, self.text, self.checkable, self.lamp = icon, text, checkable, lamp
+        self.press = press              # 0.9.2: включённая — вдавлена (▶ / ■: действующая кнопка утоплена)
         self.glow = glow                # 0.2.1: включённая — значок светится (ПУСК)
         self.lamp_color = QColor(lamp_color)
         self.checked = False
@@ -624,7 +625,8 @@ class PlateButton(QWidget):
         p = QPainter(self)
         W, H = self.width(), self.height()
         c = 4                                            # срез угла
-        dy = 1 if self._down else 0
+        sunk = self.press and self.checked                # 0.9.2: вдавлена — сдвиг, тёмный фон, тень внутри
+        dy = 2 if sunk else (1 if self._down else 0)
 
         def chamfer(r, k):
             from PySide6.QtGui import QPolygonF
@@ -649,10 +651,15 @@ class PlateButton(QWidget):
         inner = QRectF(3.5, 3.5, W - 7, H - 7)
         p.setPen(QPen(QColor("#050504"), 1))
         g = QLinearGradient(inner.topLeft(), inner.bottomLeft())
-        g.setColorAt(0, QColor("#22211a") if not self._down else QColor("#141310"))
-        g.setColorAt(1, QColor("#121109"))
+        g.setColorAt(0, QColor("#22211a") if not (self._down or sunk) else QColor("#0c0b08"))
+        g.setColorAt(1, QColor("#121109") if not sunk else QColor("#070705"))
         p.setBrush(g)
         p.drawPolygon(chamfer(inner, c - 1))
+        if sunk:                                         # внутренняя тень сверху и слева
+            for i, a in enumerate((150, 90, 40)):
+                p.setPen(QPen(QColor(0, 0, 0, a), 1))
+                p.drawLine(QPointF(inner.left() + 2, inner.top() + 1 + i), QPointF(inner.right() - 2, inner.top() + 1 + i))
+                p.drawLine(QPointF(inner.left() + 1 + i, inner.top() + 2), QPointF(inner.left() + 1 + i, inner.bottom() - 2))
         line = THEME.c("hazard")
         line.setAlpha(230 if self.checked else 130)
         p.setPen(QPen(line, 1))
@@ -661,7 +668,7 @@ class PlateButton(QWidget):
         stateful = self.checkable or self.lamp            # с лампой — показывает состояние, даже без тоггла
         yel = QColor("#fff200") if (self.checked or not stateful) else QColor("#6e6820")
         cx, cy = W / 2 + (5 if self.lamp and not self.text else 0), H / 2 + dy
-        if self.glow and self.checked:                    # ореол за значком — издалека видно, что идёт показ
+        if self.glow and self.checked and not sunk:       # ореол за значком — издалека видно, что идёт показ
             halo = QRadialGradient(QPointF(cx, cy), H * 0.55)
             halo.setColorAt(0, QColor(255, 242, 0, 110))
             halo.setColorAt(1, QColor(255, 242, 0, 0))
@@ -734,6 +741,88 @@ class PlateButton(QWidget):
             p.setFont(f)
             p.setPen(yel)
             p.drawText(QRectF(tx, dy, W - tx, H), Qt.AlignCenter, self.text)
+        p.end()
+
+
+class ToggleSwitch(QWidget):
+    """0.9.2: советский тумблер — металлический рычажок вверх / вниз на круглой гайке, плашка ВКЛ / ВЫКЛ, жёлтая
+    лампа горит при ВКЛ. Подпись сверху (ИНВЕРСИЯ)."""
+    toggled = Signal(bool)
+
+    def __init__(self, title="", w=88, h=40, parent=None):
+        super().__init__(parent)
+        self.title = title
+        self.checked = False
+        self.setFixedSize(w, h)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def isChecked(self):
+        return self.checked
+
+    def setChecked(self, on, emit=True):
+        on = bool(on)
+        if on != self.checked:
+            self.checked = on
+            self.update()
+            if emit:
+                self.toggled.emit(on)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.setChecked(not self.checked)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        W, H = self.width(), self.height()
+        f = THEME.font("engrave", 9, bold=True)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 1)
+        p.setFont(f)
+        p.setPen(QColor("#b9b6a0"))
+        p.drawText(QRectF(0, 0, W, 11), Qt.AlignCenter, self.title)
+        cx, cy = 22.0, 11 + (H - 11) / 2
+        g = QRadialGradient(QPointF(cx - 3, cy - 3), 13)   # гайка
+        g.setColorAt(0, QColor("#d5dad6"))
+        g.setColorAt(0.6, QColor("#7b847e"))
+        g.setColorAt(1, QColor("#3d433f"))
+        p.setPen(QPen(QColor("#0b0b09"), 1))
+        p.setBrush(g)
+        p.drawEllipse(QPointF(cx, cy), 11, 11)
+        p.setBrush(QColor("#1a1c1a"))
+        p.drawEllipse(QPointF(cx, cy), 4.5, 4.5)
+        k = -1 if self.checked else 1                    # рычажок: ВКЛ — вверх
+        tip = QPointF(cx + 3 * k * 0, cy + k * 13)
+        lg = QLinearGradient(QPointF(cx - 3, 0), QPointF(cx + 3, 0))
+        lg.setColorAt(0, QColor("#8f9892"))
+        lg.setColorAt(0.5, QColor("#f2f4f2"))
+        lg.setColorAt(1, QColor("#6c746f"))
+        p.setPen(QPen(lg, 4.5, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(cx, cy), tip)
+        p.setPen(QPen(QColor("#0b0b09"), 1))
+        p.setBrush(QColor("#e8ebe8"))
+        p.drawEllipse(tip, 3.6, 3.6)
+        f = THEME.font("engrave", 8, bold=True)
+        p.setFont(f)
+        on_c, off_c = QColor("#fff200"), QColor("#6e6820")
+        p.setPen(on_c if self.checked else off_c)
+        p.drawText(QRectF(38, 11, 26, (H - 11) / 2), Qt.AlignLeft | Qt.AlignVCenter, "ВКЛ")
+        p.setPen(off_c if self.checked else QColor("#b9b6a0"))
+        p.drawText(QRectF(38, 11 + (H - 11) / 2, 30, (H - 11) / 2), Qt.AlignLeft | Qt.AlignVCenter, "ВЫКЛ")
+        lx, ly, r = W - 9.0, cy, 4.5                     # жёлтая лампа
+        if self.checked:
+            glow = QRadialGradient(QPointF(lx, ly), r * 3)
+            glow.setColorAt(0, QColor(255, 226, 40, 140))
+            glow.setColorAt(1, QColor(0, 0, 0, 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(lx, ly), r * 3, r * 3)
+        p.setPen(QPen(QColor("#000"), 1))
+        p.setBrush(QColor("#ffd21e") if self.checked else QColor("#3a3410"))
+        p.drawEllipse(QPointF(lx, ly), r, r)
+        if self.checked:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 160))
+            p.drawEllipse(QPointF(lx - 1.3, ly - 1.3), 1.3, 1.3)
         p.end()
 
 

@@ -5,6 +5,8 @@ COM: QApplication создаётся раньше, главный поток о�
 soundcard импортируется лениво — в потоке захвата или после QApplication (проверено, работает).
 Тестовый режим «файл» — исключение: программа сама играет файл (репетиции без Traktor).
 0.1.2: эквалайзер и громкость (audio/eq.py) — на звук, который играет SMENA, и на звук записи REC (`rec_tap`).
+0.9.2 п. 17: вход → CLIP (до GAIN IN — `clip_in`, после — `clip`) → GAIN IN → анализ (режим «перегруз») и → EQ →
+REC (мягкий ограничитель — в recorder). В режиме «файл» GAIN IN — на анализ и запись, не на то, что слышно.
 """
 import logging
 import re
@@ -18,8 +20,9 @@ from pathlib import Path
 import numpy as np
 
 from smena.audio.beat import BeatTracker
+from smena.audio.clip import ClipMeter, Overload, db_to_lin
 from smena.audio.eq import Eq
-from smena.audio.features import HOP, Features
+from smena.audio.features import HOP, SILENCE_RMS, Features
 from smena.runtime import IS_MAC
 
 log =logging.getLogger("smena.audio")
@@ -28,6 +31,9 @@ SR = 48000                # WASAPI / CoreAudio сами приводят час�
 SILENCE_HINT_S = 5.0      # после стольких секунд тишины — подсказка про ASIO
 
 
+ANTIPHASE_RATIO = 0.3     # 0.9.3: RMS(M) < 0.3 · RMS(L, R) — вход в противофазе (L ≈ −R)
+ANTIPHASE_HOLD_S = 2.0    # столько секунд подряд, чтобы включить / выключить режим
+ANTIPHASE_WARN = "⚠ вход в противофазе — проверьте кабель / моно-переключатель пульта"
 FILE_BLOCKS = 4           # режим «файл»: блоков по 512 на одну порцию плееру (~43 мс)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -96,6 +102,39 @@ class AudioEngine:
         self.blocks = 0
         self._thread = None
         self._stop = threading.Event()
+        self._gen = 0                       # 0.9.3: номер запуска; блоки потока с чужим номером — мимо анализа
+        self._file_proc = None              # 0.9.3: ffmpeg режима «файл» — stop() убивает, read() сразу вернётся
+        self.antiphase = False              # 0.9.3: вход в противофазе — анализ по S вместо M
+        self._ap_t = None
+        self.gain_db, self.gain = 0.0, 1.0          # 0.9.2: GAIN IN (настройка машины, не пресет)
+        self.clip_in, self.clip = ClipMeter(), ClipMeter()
+        self.overload = Overload()
+        self._clip_warn_t = -1e9
+
+    CLIP_WARN = "⚠ вход перегружен — убавьте на пульте / GAIN IN ниже"
+    CLIP_WARN_EVERY = 180.0                       # пока продолжается — раз в 3 мин
+
+    def set_gain(self, db):
+        self.gain_db = max(-24.0, min(6.0, float(db)))
+        self.gain = db_to_lin(self.gain_db)
+
+    def _input(self, data, now):
+        """Вход → CLIP до и после GAIN IN, режим «перегруз» → блок для анализа и записи."""
+        self.clip_in.push(data, now)
+        if self.gain != 1.0:
+            data = data * np.float32(self.gain)
+        n, _ = self.clip.push(data, now)
+        if n and now - self._clip_warn_t >= self.CLIP_WARN_EVERY:
+            self._clip_warn_t = now
+            self.log_event(self.CLIP_WARN)
+        ch = self.overload.update(self.clip, now)
+        if ch == "on":
+            self.log_event("⚠ режим перегруз: атаки по басу, верха загрублены")
+        elif ch == "off":
+            self.log_event("режим перегруз выключен")
+        if self.triggers is not None:
+            self.triggers.overload = self.overload.on
+        return data
 
     # ------------------------------------------------------------ устройства
     @staticmethod
@@ -144,20 +183,37 @@ class AudioEngine:
         self._run(self._file_loop)
 
     def _run(self, target):
+        """0.9.3: у каждого потока свой номер и свой флаг остановки — старый, если проснётся, увидит свой флаг."""
         self.error = None
-        self._stop.clear()
+        self._gen += 1
+        self._stop = threading.Event()
         self.running = True
-        self._thread = threading.Thread(target=target, name="audio", daemon=True)
+        self._thread = threading.Thread(target=target, args=(self._gen, self._stop), name=f"audio-{self._gen}",
+                                        daemon=True)
         self._thread.start()
+
+    def _current(self, gen):
+        return gen == self._gen
 
     def stop(self):
         self.running = False
         self._stop.set()
-        if self._thread and self._thread is not threading.current_thread():
-            self._thread.join(timeout=1.5)
-        self._thread = None
+        self._gen += 1                       # блоки старого потока больше не идут в анализ и в REC
+        p, self._file_proc = self._file_proc, None
+        if p:
+            try:
+                p.kill()
+            except Exception:                # noqa: BLE001
+                pass
+        t, self._thread = self._thread, None
+        if t and t is not threading.current_thread():
+            t.join(timeout=1.5)
+            if t.is_alive():
+                self.log_event("старый поток звука не ответил — его блоки в анализ не попадут")
 
-    def _loop(self):
+    def _loop(self, gen=None, stop=None):
+        gen = self._gen if gen is None else gen
+        stop = stop or self._stop
         try:
             sc = _sc()
             if self.device_id is None and IS_MAC:          # macOS: системного loopback нет
@@ -169,25 +225,35 @@ class AudioEngine:
                 mic = sc.get_microphone(id=self.device_id)
             else:
                 mic = sc.get_microphone(id=self.device_id, include_loopback=True)
+            if not self._current(gen):
+                return
             self.device_name = mic.name
             self.log_event(f"устройство: {mic.name}")
             with mic.recorder(samplerate=SR, blocksize=HOP) as rec:
-                while not self._stop.is_set():
-                    data = rec.record(numframes=HOP)
-                    self._process(data, time.perf_counter())
+                while not stop.is_set():
+                    block = rec.record(numframes=HOP)
+                    if stop.is_set() or not self._current(gen):     # проснулся после переключения — мимо
+                        break
+                    now = time.perf_counter()
+                    data = self._input(block, now)
+                    self._process(data, now)
                     tap = self.rec_tap
                     if tap:
                         st = data[:, :2] if data.ndim == 2 and data.shape[1] >= 2 else                             np.repeat(data.reshape(-1, 1), 2, axis=1)
                         tap(self.eq.process(np.ascontiguousarray(st, np.float32)))
         except Exception as e:  # покажем в интерфейсе, а не уроним программу
-            self.error = repr(e)
+            if self._current(gen):
+                self.error = repr(e)
             log.exception("ошибка захвата звука")
         finally:
-            self.running = False
+            if self._current(gen):
+                self.running = False
 
-    def _file_loop(self):
+    def _file_loop(self, gen=None, stop=None):
         """ffmpeg → f32le стерео → плеер soundcard; анализ получает те же блоки с отметкой времени,
         когда они прозвучат (через буфер плеера). В конце файла — с начала (репетиция по кругу)."""
+        gen = self._gen if gen is None else gen
+        stop = stop or self._stop
         proc = None
         try:
             sc = _sc()
@@ -198,59 +264,96 @@ class AudioEngine:
             chunk = HOP * FILE_BLOCKS
             latency = chunk / SR      # примерная задержка буфера плеера
             with spk.player(samplerate=SR, channels=2, blocksize=chunk) as pl:
-                while not self._stop.is_set():
+                while not stop.is_set():
                     proc = subprocess.Popen(
                         [ffmpeg_exe(), "-v", "error", "-ss", f"{self.file_pos:.3f}", "-i", self.file_path,
                          "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
                         stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+                    if stop.is_set() or not self._current(gen):
+                        break
+                    self._file_proc = proc
                     got = False
-                    while not self._stop.is_set():
+                    while not stop.is_set():
                         raw = proc.stdout.read(chunk * 8)
-                        if len(raw) < 8:
+                        if len(raw) < 8 or stop.is_set() or not self._current(gen):
                             break
                         got = True
                         data = np.frombuffer(raw[:len(raw) // 8 * 8], np.float32).reshape(-1, 2)
                         out = self.eq.process(data)          # эквалайзер, громкость, «беззвучно»
                         pl.play(out)
+                        t = time.perf_counter() + latency
+                        data = self._input(data, t)            # 0.9.2: GAIN IN — на анализ и запись
                         tap = self.rec_tap
                         if tap:
-                            tap(out)
-                        t = time.perf_counter() + latency
+                            tap(out * np.float32(self.gain) if self.gain != 1.0 else out)
                         for i in range(0, len(data) - HOP + 1, HOP):
                             self._process(data[i:i + HOP], t + i / SR)
                         self.file_pos += len(data) / SR
                     proc.kill()
+                    proc.wait()
+                    if self._file_proc is proc:
+                        self._file_proc = None
                     proc = None
+                    if stop.is_set() or not self._current(gen):
+                        break
                     if not got:
                         raise RuntimeError("ffmpeg не прочитал файл")
-                    if not self._stop.is_set():
-                        self.file_pos = 0.0
-                        self.log_event("тестовый файл: с начала")
+                    self.file_pos = 0.0
+                    self.log_event("тестовый файл: с начала")
         except Exception as e:
-            self.error = repr(e)
+            if self._current(gen):
+                self.error = repr(e)
             log.exception("ошибка тестового файла")
         finally:
             if proc:
                 proc.kill()
-            self.running = False
+                proc.wait()
+                if self._file_proc is proc:
+                    self._file_proc = None
+            if self._current(gen):
+                self.running = False
 
     def _process(self, data, now):
         """data — (HOP, каналы). Стерео сохраняется для признаков M3 (стерео-ширина S/M)."""
+        level = None
         if data.ndim == 2 and data.shape[1] > 1:
-            mono = data[:, :2].mean(axis=1)
-            side = (data[:, 0] - data[:, 1]) * 0.5
+            L, R = data[:, 0], data[:, 1]
+            mono = (L + R) * 0.5
+            side = (L - R) * 0.5
+            level = float(np.sqrt(np.mean((L * L + R * R) * 0.5)))
+            m = float(np.sqrt(np.mean(mono * mono)))
+            self._phase(m, level, now)
+            if self.antiphase and float(np.sqrt(np.mean(side * side))) > m:
+                mono, side = side, mono               # противофаза: музыка — в S, анализ по нему
         else:
             mono = data.reshape(-1)
             side = None
         f = self.features
-        f.process(mono, side)
-        self.beat.push(f.flux, f.bass_flux, now)
+        f.process(mono, side, level)
+        if self.overload.on:                       # 0.9.2 «перегруз»: атаки и сильная доля — по низу
+            self.beat.push(f.bass_flux, f.bass_flux, now)
+        else:
+            self.beat.push(f.flux, f.bass_flux, now)
         if self.triggers:
             self.triggers.process(now)
         if not f.silent:
             self.silent_since = now
         self.last_block_t = now
         self.blocks += 1
+
+    def _phase(self, m, level, now):
+        """0.9.3: противофаза — устойчиво 2 с RMS(M) много меньше RMS(L, R); в тишине не решаем."""
+        if level < SILENCE_RMS * 4:
+            return
+        low = m < ANTIPHASE_RATIO * level
+        if low == self.antiphase:
+            self._ap_t = None
+            return
+        if self._ap_t is None:
+            self._ap_t = now
+        elif now - self._ap_t >= ANTIPHASE_HOLD_S:
+            self.antiphase, self._ap_t = low, None
+            self.log_event(ANTIPHASE_WARN if low else "вход: противофазы больше нет")
 
     # ----------------------------------------------------------------- статус
     def silence_s(self, now):

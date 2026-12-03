@@ -12,10 +12,10 @@ from smena.triggers_table import GLOBALS, SCENE_FADERS, TRIGGERS
 
 NAMES = {g.key: g.label for g in GLOBALS + SCENE_FADERS}
 for _t in TRIGGERS:
-    NAMES.update({f"t{_t.n}.gain": f"№{_t.n} {_t.short} СИЛА", f"t{_t.n}.sens": f"№{_t.n} {_t.short} ЧУВСТВ.",
+    NAMES.update({f"t{_t.n}.gain": f"№{_t.n} {_t.short} VALUE", f"t{_t.n}.sens": f"№{_t.n} {_t.short} ЧУВСТВ.",
                   f"t{_t.n}.on": f"№{_t.n} {_t.short} ВКЛ"})
 NAMES.update({"img.smooth": "ОБРАЗ плавно", "img.alpha": "ОБРАЗ прозрачность", "tr.on": "МОРФИНГ",
-              "ov.on": "ВЕРХНЕЕ ФОТО", "ov.file": "ВЕРХНЕЕ ФОТО файл", "lfo.wires": "провода LFO"})
+              "ov.on": "ТИТРЫ", "ov.file": "ТИТРЫ файл", "lfo.wires": "провода LFO"})
 for _i in range(1, 5):
     NAMES.update({f"lfo{_i}.wave": f"LFO {_i} форма", f"lfo{_i}.rate": f"LFO {_i} скорость",
                   f"lfo{_i}.depth": f"LFO {_i} глубина", f"lfo{_i}.sync": f"LFO {_i} BPM"})
@@ -26,7 +26,7 @@ def fmt(v):
     if isinstance(v, bool):
         return "вкл" if v else "выкл"
     if isinstance(v, float):
-        return f"{v:g}"
+        return f"{round(v, 1):g}"
     if isinstance(v, list):
         return f"{len(v)} шт." if v and isinstance(v[0], list) else str(v)
     return str(v)
@@ -43,12 +43,23 @@ class LogTab(QWidget):
         t.setProperty("role", "title")
         row.addWidget(t)
         row.addStretch()
-        self.trig = QCheckBox("срабатывания триггеров")
-        self.trig.setToolTip("показывать и срабатывания триггеров (их много)")
+        self.trig = QCheckBox("триггеры")
+        self.trig.setProperty("no_tip", True)        # 0.9.2 (таблица А): подпись говорит сама
         self.trig.setChecked(True)
         row.addWidget(self.trig)
+        self.desc = QPushButton()                    # 0.9.2: описания из руководства в окне статуса
+        self.desc.setCheckable(True)
+        self.desc.setToolTip("Как в статусе идут подсказки из руководства: по порядку разделов или вразброс.")
+        self.desc.setChecked(win.settings.v.get("status_desc") == "random")
+        self.desc.toggled.connect(self._desc_mode)
+        self._desc_mode(self.desc.isChecked(), save=False)
+        d = QLabel("описания")
+        d.setProperty("role", "dim")
+        row.addSpacing(8)
+        row.addWidget(d)
+        row.addWidget(self.desc)
         b = QPushButton("ОЧИСТИТЬ")
-        b.setToolTip("очистить экран журнала (файл журнала не трогается)")
+        b.setToolTip("Очистить экран журнала. Файл журнала останется.")
         b.clicked.connect(lambda: self.text.clear())
         row.addWidget(b)
         v.addLayout(row)
@@ -74,15 +85,25 @@ class LogTab(QWidget):
         self._seq = 0
         self._pending = {}           # ключ → (было, время последнего изменения)
         self._last = dict(win.params.v)
+        self.last_change = None      # 0.9.2: последнее действие с ручками — для окна статуса
         win.params.changed.connect(self._changed)
+
+    def _desc_mode(self, rnd, save=True):
+        self.desc.setText("СЛУЧАЙНО" if rnd else "ПО КРУГУ")
+        self.win.descriptions.mode = "random" if rnd else "cycle"
+        if save:
+            self.win.settings["status_desc"] = "random" if rnd else "cycle"
+            self.win.settings.save()
 
     def update_history(self):
         p = self.win.params
         u, r = p.undo_label(), p.redo_label()
         self.undo_btn.setEnabled(bool(u))
         self.redo_btn.setEnabled(bool(r))
-        self.undo_btn.setToolTip(f"отменить: {u} (Ctrl+Z)" if u else "отменять нечего")
-        self.redo_btn.setToolTip(f"повторить: {r} (Ctrl+Y)" if r else "повторять нечего")
+        self.undo_btn.setToolTip(f"Отменить: {u} (Ctrl+Z)" if u else "Отменять нечего.")
+        self.redo_btn.setToolTip(f"Повторить: {r} (Ctrl+Y)" if r else "Повторять нечего.")
+        if p.hist and not p.hist[-1].get("single"):          # набор ручек: пресет, RND, СБРОС…
+            self.last_change = p.hist[-1]["label"]
 
     def _changed(self, k):
         if k not in self._pending:
@@ -100,6 +121,7 @@ class LogTab(QWidget):
             new = p[k]
             self._last[k] = new
             if new != old:
+                self.last_change = f"{NAMES.get(k, k)} {fmt(old)} → {fmt(new)}"
                 self.win.engine.log_event(f"{NAMES.get(k, k)}: {fmt(old)} → {fmt(new)}")
         for seq, ts, text in list(self.win.engine.events):
             if seq <= self._seq:

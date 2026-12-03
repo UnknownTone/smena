@@ -1,4 +1,4 @@
-"""Вкладка ТРИГГЕРЫ: таблица 20 триггеров — что слышит, что делает с картинкой, когда крутить; ВКЛ / СИЛА / ЧУВСТВ.
+"""Вкладка ТРИГГЕРЫ: таблица 20 триггеров — что слышит, что делает с картинкой, когда крутить; ВКЛ / VALUE / ЧУВСТВ.
 
 0.3.0 (п. 6): живой индикатор «признак против порога» у каждого триггера (видно, почему сработал или нет) и счётчик
 срабатываний за сессию — сколько раз и сколько в минуту, сброс кнопкой. Тексты — triggers_table (HEAR / DETAILS /
@@ -17,7 +17,7 @@ from smena.triggers_table import DETAILS, HEAR, TRIGGERS, TUNE, trigger_tip
 from smena.ui.theme import THEME
 
 BAD = '\\/:*?"<>|'
-COLS = ["ВКЛ №", "ТРИГГЕР: СЛЫШИТ · ДЕЛАЕТ · КРУТИТЬ", "ПОРОГ\nСРАБ.", "СИЛА", "ЧУВСТВ."]
+COLS = ["ВКЛ №", "ТРИГГЕР: СЛЫШИТ · ДЕЛАЕТ · КРУТИТЬ", "ПОРОГ\nСРАБ.", "VALUE", "ЧУВСТВ."]
 C_ON, C_TEXT, C_SIG, C_GAIN, C_SENS = range(5)
 
 
@@ -38,9 +38,8 @@ class SignalBar(QWidget):
         self.n = n
         self.ratio, self.level, self.flash = 0.0, 0.0, 0.0
         self.setMinimumSize(80, 18)
-        self.setToolTip(f"№{n:02d} · полоса — насколько признак близок к порогу: дошла до черты — триггер "
-                        "срабатывает. ЧУВСТВ. вверх — порог ниже (черту легче достать). Тонкая полоса — "
-                        "уровень признака")
+        self.setToolTip(f"№{n:02d}: полоса показывает, насколько звук близок к порогу. Дошла до черты, и канал "
+                        "срабатывает. ЧУВСТВ. + опускает порог. Тонкая полоса: что канал слышит.")
 
     def set(self, ratio, level, flash):
         r = max(0.0, min(2.0, ratio))
@@ -78,7 +77,7 @@ class TriggersTab(QWidget):
         row = QHBoxLayout()
         row.addWidget(lbl("ТРИГГЕРЫ · ТАБЛИЦА", "title"))
         self.cfg = QComboBox()
-        self.cfg.setToolTip("файл таблицы триггеров в кеше набора фото — выбор загружает его")
+        self.cfg.setToolTip("Таблица триггеров этого набора фото. Выбор загружает её.")
         self.cfg.activated.connect(lambda _: self.load_cfg())
         row.addWidget(self.cfg, 1)
         for text, fn, tip in (("СОХР.", self.save_cfg, "сохранить таблицу в выбранный файл"),
@@ -88,10 +87,10 @@ class TriggersTab(QWidget):
             b.clicked.connect(fn)
             row.addWidget(b)
         v.addLayout(row)
-        info = lbl("Каждый триггер слушает своё в музыке и по-своему двигает картинку. СИЛА — насколько сильно "
+        info = lbl("Каждый триггер слушает своё в музыке и по-своему двигает картинку. VALUE — насколько сильно "
                    "двигает, ЧУВСТВ. — как легко срабатывает (порог). Полоса ПОРОГ показывает, сколько не "
                    "хватает до срабатывания; СРАБ. — сколько раз сработал за сессию и сколько в минуту. Молчит "
-                   "нужный триггер — ЧУВСТВ. вверх; дёргается без конца — вниз.", "dim")
+                   "нужный триггер — ЧУВСТВ. +; дёргается без конца — вниз.", "dim")
         info.setStyleSheet("font-size: 11px;")
         v.addWidget(info)
         row2 = QHBoxLayout()
@@ -102,7 +101,7 @@ class TriggersTab(QWidget):
         self.count_lbl.setStyleSheet("font-size: 10px;")
         row2.addWidget(self.count_lbl)
         self.reset_cnt = QPushButton("↺ СЧЁТЧИК")
-        self.reset_cnt.setToolTip("обнулить счётчик срабатываний всех 20 триггеров (например, перед новым треком)")
+        self.reset_cnt.setToolTip("Обнулить счётчики всех 20 каналов, например перед новым треком.")
         self.reset_cnt.clicked.connect(self.reset_counts)
         row2.addWidget(self.reset_cnt)
         v.addLayout(row2)
@@ -141,7 +140,7 @@ class TriggersTab(QWidget):
             cnt = QLabel("0 · 0.0/мин")
             cnt.setAlignment(Qt.AlignCenter)
             cnt.setStyleSheet("font-size: 10px;")
-            cnt.setToolTip(f"№{t.n:02d} · сколько раз сработал за сессию · сколько в минуту (↺ СЧЁТЧИК — обнулить)")
+            cnt.setToolTip(f"№{t.n:02d}: сколько раз сработал за сессию и сколько в минуту. ↺ СЧЁТЧИК обнуляет.")
             cv.addWidget(cnt)
             cv.addStretch()
             self.table.setCellWidget(r, C_SIG, cell)

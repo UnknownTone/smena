@@ -16,6 +16,10 @@ import math
 import moderngl
 import numpy as np
 
+from smena.render.projector import GLSL as PROJECTOR_GLSL
+
+CC_OFF = {"black": 0.0, "gam": 1.0, "con": 0.0, "sat": 0.0, "cc_on": 0.0}   # ПРОЕКТОР выключен
+
 log = logging.getLogger("smena.gl")
 
 MAX_STRIPS = 8
@@ -61,7 +65,7 @@ uniform vec2 inner_scale;
 uniform vec2 shadow_off;    // смещение тени в uv расширенного квадрата
 uniform float crot;         // 0.3.0 №16: поворот содержимого внутри контура, радианы (по часовой +)
 uniform vec2 esize;         // размер элемента в пикселях (поворот без искажения пропорций)
-uniform float geom;         // 0.3.0 ГЕОМЕТРИЯ 0..1: 0 — исходный силуэт, 0.5 — скруглён, 1 — эллипс по рамке
+uniform float geom;         // 0.3.0 SHAPE 0..1: 0 — исходный силуэт, 0.5 — скруглён, 1 — эллипс по рамке
 float mirror(float s) { float m = mod(s, 2.0); return m < 1.0 ? m : 2.0 - m; }
 void main() {
     vec2 e = (uv - inner_off) * inner_scale;
@@ -142,9 +146,12 @@ uniform sampler2D tex;
 uniform sampler2D mask;
 uniform vec2 size;
 uniform float gain;
+""" + PROJECTOR_GLSL + """
 void main() {
     float m = texture(mask, vec2(gl_FragCoord.x / size.x, 1.0 - gl_FragCoord.y / size.y)).r;
-    color = vec4(texture(tex, uv).rgb * gain * m, 1.0);
+    vec3 c = texture(tex, uv).rgb;
+    if (cc_on > 0.5) c = projector(c);          // 0.9.2: ПРОЕКТОР — до яркости и маски
+    color = vec4(c * gain * m, 1.0);
 }
 """
 # ЗУМ-ПОГРУЖЕНИЕ: следующее фото (inner) — внутри элемента-окна (mask); k → 1 — окно раскрывается на весь кадр
@@ -251,9 +258,9 @@ class Renderer:
         size = tuple(int(v) for v in size)
         if size == self.size:
             return
-        if self.size:
-            for o in (self.fbo, self.color, self.out_fbo, self.out_color):
-                o.release()
+        # 0.9.2: сначала новые буферы, потом освободить старые — иначе moderngl при создании fbo снова привязывает
+        # уже удалённый (GL_INVALID_OPERATION; размер теперь меняют профиль и автоснижение на лету)
+        old = (self.fbo, self.color, self.out_fbo, self.out_color) if self.size else ()
         self.size = size
         self.color = self.ctx.texture(size, 4)
         self.color.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
@@ -261,11 +268,14 @@ class Renderer:
         self.out_color = self.ctx.texture(size, 4)         # выход: HDMI и запись
         self.out_color.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
         self.out_fbo = self.ctx.framebuffer(color_attachments=[self.out_color])
+        self.fbo.use()
+        for o in old:
+            o.release()
         self.map_version = None
 
     # ------------------------------------------------------------ текстуры
     def _tex(self, assets, name, mip=False):
-        """Текстура картинки фото; mip — с мип-уровнями (элементы: ГЕОМЕТРИЯ берёт размытую маску из них,
+        """Текстура картинки фото; mip — с мип-уровнями (элементы: SHAPE берёт размытую маску из них,
         сама картинка читается с уровня 0 — как без мипов)."""
         k = (assets.key, name)
         t = self.textures.get(k)
@@ -602,8 +612,9 @@ class Renderer:
         self.vao_img.render(moderngl.TRIANGLE_STRIP)
 
     # ----------------------------------------------------------- выход
-    def output(self, mapping, gain, use_mask=True):
-        """Сцена → текстура выхода: калибровка сеткой, маска, яркость (HDMI и запись)."""
+    def output(self, mapping, gain, use_mask=True, cc=None):
+        """Сцена → текстура выхода: калибровка сеткой, маска, яркость (HDMI и запись).
+        cc — uniforms ПРОЕКТОРА (render/projector.uniforms) или None — без коррекции."""
         ctx = self.ctx
         if mapping.version != self.map_version:
             self.map_version = mapping.version
@@ -634,16 +645,18 @@ class Renderer:
         pw["mask"].value = 1
         pw["size"].value = self.size
         pw["gain"].value = gain
+        for k, v in (cc or CC_OFF).items():
+            pw[k].value = v
         self.vao_warp.render(moderngl.TRIANGLES)
 
-    def snapshot(self, mapping, gain, level=2):
+    def snapshot(self, mapping, gain, level=2, cc=None):
         """Уменьшенный кадр выхода без маски (чтобы видеть, что вырезаешь) для холста калибровки:
         (w, h, байты RGBA снизу вверх). Потом выход перерисовывается как обычно."""
-        self.output(mapping, gain, use_mask=False)
+        self.output(mapping, gain, use_mask=False, cc=cc)
         self.out_color.build_mipmaps()
         w, h = max(1, self.size[0] >> level), max(1, self.size[1] >> level)
         data = self.out_color.read(level=level)
-        self.output(mapping, gain)
+        self.output(mapping, gain, cc=cc)
         return w, h, data
 
     def _finish(self):

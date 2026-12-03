@@ -66,6 +66,8 @@ def fit_screen(app, settings):
 def main():
     setup_logging()
     sys.excepthook = excepthook
+    from smena import qtlog
+    qtlog.install()                                        # 0.9.3: сообщения Qt — в журнал («qt:»)
     log.info("SMENA %s, Python %s", VERSION, sys.version.split()[0])
 
     settings = Settings()

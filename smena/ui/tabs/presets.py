@@ -1,6 +1,6 @@
 """Вкладка ПРЕСЕТЫ: пресеты (все ручки, кроме каналов триггеров — они на вкладке ТРИГГЕРЫ).
 
-Пресет — %APPDATA%\\SMENA\\presets\\*.json; таблица триггеров (ВКЛ / СИЛА / ЧУВСТВ. 20 каналов) — отдельные файлы
+Пресет — %APPDATA%\\SMENA\\presets\\*.json; таблица триггеров (ВКЛ / VALUE / ЧУВСТВ. 20 каналов) — отдельные файлы
 в кеше набора фото: <кеш>\\triggers\\*.json. Так пресет «под человека» и таблица «под набор» не мешают друг другу.
 """
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMessageBox, QPushButton, QVBoxLayout,
@@ -38,7 +38,7 @@ class PresetsTab(QWidget):
         left = QVBoxLayout()
         left.addWidget(lbl("ПРЕСЕТЫ", "title"))
         self.list = QListWidget()
-        self.list.setToolTip("пресеты: двойной клик — загрузить")
+        self.list.setToolTip("Двойной клик загружает пресет.")
         self.list.itemDoubleClicked.connect(lambda _: self.load())
         left.addWidget(self.list, 1)
         for text, fn, tip in (("ЗАГРУЗИТЬ", self.load, "загрузить выбранный пресет"),
@@ -54,8 +54,9 @@ class PresetsTab(QWidget):
             b.clicked.connect(fn)
             left.addWidget(b)
         self.with_trig = QCheckBox("загружать с триггерами")
-        self.with_trig.setToolTip("пресет хранит и фейдеры 20 триггеров (ВКЛ / СИЛА / ЧУВСТВ.); галочка снята — "
-                                  "при загрузке они остаются как есть (в пресетах до 0.3.0 их нет)")
+        self.with_trig.setToolTip("Галочка стоит: пресет хранит и 20 каналов триггеров (ВКЛ, фейдер, ЧУВСТВ.). "
+                                  "Снята: при загрузке каналы остаются как есть. В пресетах старше 0.3.0 каналов "
+                                  "нет.")
         self.with_trig.setChecked(bool(win.settings.v.get("preset_triggers", True)))
         self.with_trig.toggled.connect(self._with_trig)
         left.addWidget(self.with_trig)
@@ -69,7 +70,7 @@ class PresetsTab(QWidget):
 
         side = QVBoxLayout()
         side.addWidget(lbl("Пресет — все ручки, фейдеры, LFO, провода и переходы, с 0.3.0 — и фейдеры 20 триггеров "
-                           "(ВКЛ / СИЛА / ЧУВСТВ.). Отдельные таблицы триггеров по наборам фото — на вкладке "
+                           "(ВКЛ / VALUE / ЧУВСТВ.). Отдельные таблицы триггеров по наборам фото — на вкладке "
                            "ТРИГГЕРЫ, как раньше. SAVE наверху пишет в текущий пресет. Заводские: slow — мягко и неспешно, medium — середина, trance — максимум "
                            "движения и модуляций.", "dim"))
         side.addSpacing(10)
@@ -81,11 +82,11 @@ class PresetsTab(QWidget):
         self.bridge_btn = QPushButton("МОСТ: ВЫКЛ")
         self.bridge_btn.setCheckable(True)
         self.bridge_btn.setProperty("role", "warn")
-        self.bridge_btn.setToolTip("включить / выключить мост к Claude (запоминается)")
+        self.bridge_btn.setToolTip("Включить или выключить мост к Claude. Программа запомнит.")
         self.bridge_btn.toggled.connect(self.win.set_bridge)
         row.addWidget(self.bridge_btn)
         how = QPushButton("ПОДКЛЮЧИТЬ К CLAUDE…")
-        how.setToolTip("как подключить SMENA к Claude Desktop или Claude Code (MCP-сервер smena_mcp.py)")
+        how.setToolTip("Как подключить SMENA к Claude Desktop или Claude Code.")
         how.clicked.connect(self.connect_help)
         row.addWidget(how)
         row.addStretch()
