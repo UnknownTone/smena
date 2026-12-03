@@ -92,7 +92,7 @@ either a feature or the beginning of a very strange relationship.
 
 | | File | Neural networks inside | You need |
 |---|---|---|---|
-| **Windows** | `SMENA_Setup-x.y.z.exe` (~100 MB) | no — point the PHOTOS tab at a Python that has them (see below) | Windows 10/11 x64, 8 GB RAM, any OpenGL 3.3 GPU |
+| **Windows** | `SMENA_Setup-x.y.z.exe` (~100 MB) | no — one script adds them ([see below](#windows-the-neural-networks-separately)) | Windows 10/11 x64, 8 GB RAM, any OpenGL 3.3 GPU |
 | **macOS** | `SMENA-x.y.z-mac-arm64.dmg` (~760 MB) | yes — SAM 2 + LaMa on Metal | macOS 13+, Apple Silicon M1–M4, 8 GB RAM (16 is kinder) |
 
 Integrated graphics will play the show. For 1920×1080 with every effect on and REC without dropped
@@ -113,6 +113,28 @@ route output through a Multi-Output Device. SMENA finds it on its own. Allow the
 **Windows.** SmartScreen will mutter about an unknown publisher → *More info* → *Run anyway*.
 If the laptop hands the visuals to the integrated chip, the status window says so, and one button on
 the OUTPUT tab moves SMENA to the discrete GPU and restarts it.
+
+### Windows: the neural networks, separately
+The Windows installer is the light build (~100 MB). Live visuals, sound, triggers, output, REC and the element editor
+work as they are, and so do photo sets that already have a cache (the demo set included).
+**Preparing new photos** — SAM 2 finds the objects, LaMa paints the background back — needs a separate Python with
+PyTorch. One script sets it up:
+
+1. Install [Python 3.12](https://www.python.org/downloads/windows/) (keep the "py launcher" box ticked).
+2. Download [`install_nn.ps1`](https://raw.githubusercontent.com/UnknownTone/smena/build-0.9.5/tools/build/install_nn.ps1)
+   (right-click → *Save link as…*).
+3. In the folder with the script, run in PowerShell:
+   ```
+   powershell -ExecutionPolicy Bypass -File install_nn.ps1
+   ```
+   It goes into `C:\SMENA-nn` (`-Dir D:\somewhere` for another folder). NVIDIA card → PyTorch with CUDA (~3 GB to
+   download), otherwise the CPU version (`-Cpu` forces it). ~6 GB of disk, 10–20 minutes. Safe to run again.
+4. SMENA → **PHOTOS** → **PYTHON** → *Choose…* → `C:\SMENA-nn\.venv-prep\Scripts\python.exe`.
+   The line under it should say that the preparation environment is found.
+
+Speed: ~15 s per photo on a GeForce RTX 3050 Laptop, ~3 min per photo on the CPU.
+The script downloads from PyPI, download.pytorch.org, GitHub (SAM 2 code, big-lama)
+and dl.fbaipublicfiles.com (SAM 2.1 weights). The macOS build has the networks built in.
 
 ## From source, for the reckless
 
